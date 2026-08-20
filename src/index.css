@@ -1,0 +1,188 @@
+@import 'tailwindcss';
+@import 'tw-animate-css';
+@import 'shadcn/tailwind.css';
+@import '@fontsource-variable/inter';
+
+@custom-variant dark (&:is(.dark *));
+
+/*
+  Tokens da seção 8 da especificação.
+
+  Três famílias de cor, e só três:
+
+  1. A escala de neutros, usada exclusivamente para fundo, superfície,
+     borda e texto (8.3). Neutro puro, sem viés de matiz, para que
+     Ardósia (#475569, um dos veículos) não se confunda com a interface.
+  2. A paleta fechada de oito cores de veículo (8.2), que existe para
+     identificar veículo e nada mais. Barra de 3 a 4px, ponto de 8px,
+     preenchimento de barra em gráfico, borda de chip selecionado.
+     Nunca fundo de bloco, nunca cor de texto de conteúdo.
+  3. As cores semânticas, que comunicam consequência de ação. Conjunto
+     disjunto do anterior (8.2): nenhum hex aparece nas duas famílias.
+     Sem isso, vermelho passaria a significar "veículo Vermelho" ou
+     "perigo" conforme o contexto.
+*/
+
+@theme {
+  --font-sans: 'Inter Variable', ui-sans-serif, system-ui, sans-serif;
+
+  --color-neutro-50: #fafafa;
+  --color-neutro-100: #f5f5f5;
+  --color-neutro-200: #e5e5e5;
+  --color-neutro-300: #d4d4d4;
+  --color-neutro-400: #a3a3a3;
+  --color-neutro-500: #737373;
+  --color-neutro-600: #525252;
+  --color-neutro-700: #404040;
+  --color-neutro-800: #262626;
+  --color-neutro-900: #171717;
+
+  --color-veiculo-azul: #2563eb;
+  --color-veiculo-verde: #059669;
+  --color-veiculo-ambar: #d97706;
+  --color-veiculo-vermelho: #dc2626;
+  --color-veiculo-roxo: #7c3aed;
+  --color-veiculo-ciano: #0891b2;
+  --color-veiculo-rosa: #db2777;
+  --color-veiculo-ardosia: #475569;
+
+  /*
+    Perigo. Vermelho próprio, mais escuro e menos saturado que o
+    Vermelho de veículo (#DC2626), para os dois nunca serem confundidos.
+    Dois tons porque o fundo muda: o 800 se destaca sobre superfície
+    clara, o 700 sobre superfície escura. Ambos com texto branco acima.
+  */
+  --color-perigo-700: #b91c1c;
+  --color-perigo-800: #991b1b;
+}
+
+@theme inline {
+  --font-heading: var(--font-sans);
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+  --radius-sm: calc(var(--radius) * 0.6);
+  --radius-md: calc(var(--radius) * 0.8);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) * 1.4);
+  --radius-2xl: calc(var(--radius) * 1.8);
+  --radius-3xl: calc(var(--radius) * 2.2);
+  --radius-4xl: calc(var(--radius) * 2.6);
+}
+
+/*
+  Tema claro. Fundo um passo mais escuro que a superfície: o card se
+  destaca por ser mais claro que a página e pela borda, não por sombra
+  nem por cor. É o que dá o ar de app bancário pedido em 8.1.
+*/
+:root {
+  --radius: 0.625rem;
+  color-scheme: light;
+
+  --background: var(--color-neutro-100);
+  --foreground: var(--color-neutro-900);
+  --card: var(--color-neutro-50);
+  --card-foreground: var(--color-neutro-900);
+  --popover: var(--color-neutro-50);
+  --popover-foreground: var(--color-neutro-900);
+  --primary: var(--color-neutro-900);
+  --primary-foreground: var(--color-neutro-50);
+  --secondary: var(--color-neutro-200);
+  --secondary-foreground: var(--color-neutro-900);
+  --muted: var(--color-neutro-200);
+  --muted-foreground: var(--color-neutro-500);
+  --accent: var(--color-neutro-200);
+  --accent-foreground: var(--color-neutro-900);
+  --border: var(--color-neutro-200);
+  --input: var(--color-neutro-300);
+  --ring: var(--color-neutro-400);
+
+  /*
+    Ação destrutiva. Cor nunca é o único portador da mensagem: toda ação
+    destrutiva leva ícone e texto (8.2), e confirmação (8.6).
+  */
+  --destructive: var(--color-perigo-800);
+
+  /*
+    Gráfico de evolução do dashboard (6.4) é total da casa, sem quebra
+    por veículo, então é neutro. Gráfico por veículo usa os tokens
+    --color-veiculo-*.
+  */
+  --chart-1: var(--color-neutro-800);
+  --chart-2: var(--color-neutro-600);
+  --chart-3: var(--color-neutro-500);
+  --chart-4: var(--color-neutro-400);
+  --chart-5: var(--color-neutro-300);
+}
+
+/* Tema escuro. Mesma lógica invertida: superfície mais clara que o fundo. */
+.dark {
+  color-scheme: dark;
+
+  --background: var(--color-neutro-900);
+  --foreground: var(--color-neutro-50);
+  --card: var(--color-neutro-800);
+  --card-foreground: var(--color-neutro-50);
+  --popover: var(--color-neutro-800);
+  --popover-foreground: var(--color-neutro-50);
+  --primary: var(--color-neutro-50);
+  --primary-foreground: var(--color-neutro-900);
+  --secondary: var(--color-neutro-700);
+  --secondary-foreground: var(--color-neutro-50);
+  --muted: var(--color-neutro-700);
+  --muted-foreground: var(--color-neutro-400);
+  --accent: var(--color-neutro-700);
+  --accent-foreground: var(--color-neutro-50);
+  --border: var(--color-neutro-700);
+  --input: var(--color-neutro-600);
+  --ring: var(--color-neutro-500);
+  --destructive: var(--color-perigo-700);
+
+  --chart-1: var(--color-neutro-100);
+  --chart-2: var(--color-neutro-300);
+  --chart-3: var(--color-neutro-400);
+  --chart-4: var(--color-neutro-500);
+  --chart-5: var(--color-neutro-600);
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+
+  html {
+    @apply font-sans;
+  }
+
+  body {
+    @apply bg-background text-foreground antialiased;
+
+    /*
+      Números tabulares no app inteiro (8.4). Aplicado no body em vez de
+      classe por elemento porque a exigência vale para todo valor
+      monetário, medida e data, e este app é quase só isso. Garante o
+      critério de aceite 14, valores alinhando em coluna no histórico.
+    */
+    font-variant-numeric: tabular-nums;
+  }
+}
