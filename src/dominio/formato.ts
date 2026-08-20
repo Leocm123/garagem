@@ -1,0 +1,178 @@
+import type { DataIso } from '@/dominio/esquemas/comum'
+import {
+  CASAS_DECIMAIS,
+  dividirArredondando,
+  garantirInteiroSeguro,
+  type Centavos,
+  type MilesimosDeKmPorLitro,
+  type Mililitros,
+  type MilirreaisPorLitro,
+  type Quilometros,
+} from '@/dominio/unidades'
+
+/**
+ * Formatação da seção 8.5. Junto com o mapper do sync (13.6), é o único lugar
+ * do projeto onde a unidade inteira vira decimal.
+ *
+ * ### Por que não `Intl.NumberFormat`
+ *
+ * Porque a 8.5 especifica a saída caractere por caractere, e o `Intl` decide
+ * detalhes por conta própria: em `pt-BR` ele separa `R$` do número com espaço
+ * **não separável** (U+00A0), não com o espaço comum que a especificação
+ * escreve, e o resultado pode mudar entre versões de ICU. Montar a string a
+ * partir do inteiro é determinístico, testável com igualdade exata, e mantém a
+ * promessa de nunca passar por float: o número nunca deixa de ser inteiro
+ * antes de virar texto.
+ *
+ * ### Onde acontece o arredondamento
+ *
+ * Só quando a exibição pede **menos** casas do que a unidade carrega, e sempre
+ * pela mesma `dividirArredondando`:
+ *
+ * | Formatador | Unidade | Casas exibidas | Arredonda? |
+ * |---|---|---|---|
+ * | `formatarMoeda` | centavos (2) | 2 | não |
+ * | `formatarLitros` | mililitros (3) | 2 | sim, mililitro → centilitro |
+ * | `formatarPrecoLitro` | milirreais/L (3) | 3 | não |
+ * | `formatarOdometro` | km (0) | 0 | não |
+ * | `formatarConsumo` | milésimos km/L (3) | 1 | sim, milésimo → décimo |
+ *
+ * Este é o **segundo e último** arredondamento na vida de um número deste
+ * domínio. O primeiro aconteceu na derivação ou no cálculo da métrica. Nenhum
+ * cálculo consome a saída de um formatador, então não existe acúmulo.
+ */
+
+const SEPARADOR_DE_MILHAR = '.'
+const SEPARADOR_DECIMAL = ','
+
+/**
+ * Escreve um inteiro na menor unidade como decimal pt-BR.
+ *
+ * `casasDaUnidade` é quantas casas o inteiro representa (centavo carrega 2),
+ * `casasExibidas` é quantas a 8.5 pede. Quando a segunda é menor, a diferença
+ * é arredondada; quando é maior, o número é escalado sem inventar precisão.
+ */
+function escreverDecimal(
+  valor: number,
+  casasDaUnidade: number,
+  casasExibidas: number,
+): string {
+  garantirInteiroSeguro(valor, 'valor a formatar')
+
+  const negativo = valor < 0
+  let bruto = Math.abs(valor)
+
+  if (casasExibidas < casasDaUnidade) {
+    bruto = dividirArredondando(bruto, 10 ** (casasDaUnidade - casasExibidas))
+  } else if (casasExibidas > casasDaUnidade) {
+    bruto = bruto * 10 ** (casasExibidas - casasDaUnidade)
+  }
+
+  // `padStart` garante o zero antes da vírgula em valores menores que 1:
+  // 7 centavos precisam virar "0,07", não ",7".
+  const digitos = String(bruto).padStart(casasExibidas + 1, '0')
+  const corte = digitos.length - casasExibidas
+  const inteira = agruparMilhar(digitos.slice(0, corte))
+  const decimal = digitos.slice(corte)
+
+  const semSinal = casasExibidas > 0 ? `${inteira}${SEPARADOR_DECIMAL}${decimal}` : inteira
+  return negativo ? `-${semSinal}` : semSinal
+}
+
+/** Ponto a cada três dígitos, da direita para a esquerda. */
+function agruparMilhar(digitos: string): string {
+  return digitos.replace(/\B(?=(\d{3})+(?!\d))/g, SEPARADOR_DE_MILHAR)
+}
+
+/**
+ * `R$ 1.234,56`. Sempre com separador de milhar e duas casas (8.5).
+ *
+ * O sinal, quando existe, vem antes do símbolo: `-R$ 1.234,56`. Abastecimento
+ * nunca é negativo, mas variação entre meses (6.4) é.
+ */
+export function formatarMoeda(valor: Centavos): string {
+  const numero = escreverDecimal(valor, CASAS_DECIMAIS.centavos, 2)
+  return numero.startsWith('-') ? `-R$ ${numero.slice(1)}` : `R$ ${numero}`
+}
+
+/** `41,73 L`. Duas casas (8.5). */
+export function formatarLitros(valor: Mililitros): string {
+  return `${escreverDecimal(valor, CASAS_DECIMAIS.mililitros, 2)} L`
+}
+
+/** `R$ 5,899/L`. Três casas, que é o motivo de a unidade ser milirreal (4.5). */
+export function formatarPrecoLitro(valor: MilirreaisPorLitro): string {
+  return `R$ ${escreverDecimal(valor, CASAS_DECIMAIS.milirreaisPorLitro, 3)}/L`
+}
+
+/** `84.120 km`. Separador de milhar, sem casa decimal (8.5). */
+export function formatarOdometro(valor: Quilometros): string {
+  return `${escreverDecimal(valor, CASAS_DECIMAIS.quilometros, 0)} km`
+}
+
+/**
+ * `11,8 km/L`. Uma casa (8.5).
+ *
+ * Recebe o número, não o `ConsumoMedio` inteiro: o aviso de aproximação da 5.3
+ * é decisão de layout — asterisco, texto ao lado, ícone — e não cabe numa
+ * função que produz string. Quem chama já foi obrigado pelo tipo a olhar o
+ * flag para chegar até aqui.
+ */
+export function formatarConsumo(valor: MilesimosDeKmPorLitro): string {
+  return `${escreverDecimal(valor, CASAS_DECIMAIS.milesimosDeKmPorLitro, 1)} km/L`
+}
+
+const MESES = [
+  'janeiro',
+  'fevereiro',
+  'março',
+  'abril',
+  'maio',
+  'junho',
+  'julho',
+  'agosto',
+  'setembro',
+  'outubro',
+  'novembro',
+  'dezembro',
+] as const
+
+/** Abreviação de três letras, minúscula e sem ponto, como a 8.5 escreve. */
+const MESES_CURTOS = [
+  'jan',
+  'fev',
+  'mar',
+  'abr',
+  'mai',
+  'jun',
+  'jul',
+  'ago',
+  'set',
+  'out',
+  'nov',
+  'dez',
+] as const
+
+/**
+ * Quebra `AAAA-MM-DD` em números, sem passar por `Date`.
+ *
+ * Passar por `Date` reintroduziria fuso onde não existe: `new Date('2026-08-12')`
+ * é meia-noite UTC, que em São Paulo ainda é dia 11. A 5.6 fixa o fuso da casa
+ * e a data já chegou aqui como dia de calendário.
+ */
+function partesDaData(data: DataIso): { dia: number; mes: number; ano: number } {
+  const [ano, mes, dia] = data.split('-')
+  return { dia: Number(dia), mes: Number(mes), ano: Number(ano) }
+}
+
+/** `12 ago`. Data em listas (8.5). */
+export function formatarDataCurta(data: DataIso): string {
+  const { dia, mes } = partesDaData(data)
+  return `${dia} ${MESES_CURTOS[mes - 1]}`
+}
+
+/** `12 de agosto de 2026`. Data em detalhe (8.5). */
+export function formatarDataLonga(data: DataIso): string {
+  const { dia, mes, ano } = partesDaData(data)
+  return `${dia} de ${MESES[mes - 1]} de ${ano}`
+}
