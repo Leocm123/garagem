@@ -1,0 +1,864 @@
+# Garagem: App de Controle de Abastecimento
+
+**Versão:** 1.1
+**Data:** 20 de agosto de 2026
+**Status:** Definição fechada, pronta para implementação
+
+> **Alterações da 1.1.** Decisões tomadas antes do início da implementação, incorporadas nas seções 4.1 a 4.6, 13.4, 13.5, 13.6 e 13.8: `atualizado_em` em todas as tabelas sincronizadas; criação de usuário exclusivamente via funções `criar_casa` e `aceitar_convite`, sem policy de insert em `usuario`; insert de `posto` liberado a qualquer membro; unicidade de cor de veículo e de apelido de posto tratadas apenas no cliente, sem constraint no banco; unidade inteira de `preco_litro` definida como milirreais; `with check` obrigatório em toda policy de update; schema de `convite` definido; `casa` espelhada no Dexie.
+
+---
+
+## 1. Visão geral
+
+### 1.1 Problema
+
+O controle de gastos com combustível de uma frota doméstica (3 carros e 1 moto) é feito hoje em um grupo de WhatsApp. Mensagens soltas, sem estrutura, sem histórico consultável e sem qualquer capacidade de análise. Não é possível responder perguntas básicas como "quanto gastamos esse mês" ou "qual veículo está consumindo mais".
+
+### 1.2 Objetivo
+
+Substituir o grupo de WhatsApp por um aplicativo web onde cada membro da casa registra os próprios abastecimentos em poucos segundos, e onde todos conseguem visualizar o gasto consolidado e por veículo.
+
+### 1.3 Princípio norteador
+
+**Registrar precisa ser mais rápido do que mandar mensagem no WhatsApp.** Qualquer decisão de produto que aumente o atrito do registro deve ser rejeitada ou tornada opcional. Análise é uma recompensa por preencher mais, nunca uma obrigação.
+
+### 1.4 Métrica de sucesso
+
+O grupo de WhatsApp para de ser usado para registrar abastecimento dentro de 30 dias após o lançamento.
+
+---
+
+## 2. Decisões fundamentais
+
+| Decisão | Escolha | Consequência |
+|---|---|---|
+| Plataforma | Web app mobile-first, PWA instalável | Sem publicação em lojas, atualização instantânea, um único código |
+| Modelo de uso | Multiusuário, cada pessoa registra o seu | Requer autenticação e sincronização |
+| Autenticação | Google OAuth exclusivamente | Sem gestão de senha, sem fluxo de recuperação |
+| Visibilidade | Todos os membros veem tudo | Camada de permissão praticamente inexistente |
+| Divisão de despesas | Não existe | `pagante` é atributo informativo, não gera saldo nem dívida |
+| Detalhe do registro | 3 campos obrigatórios, 5 opcionais | Registro em segundos, análise progressiva |
+| Offline | Registro offline com sincronização posterior | Exige UUID no cliente, fila local e resolução de conflito |
+| Foto de cupom | Fora de escopo | Sem storage de arquivos, sem custo de bucket |
+| Dados históricos | Começar do zero | Sem rotina de importação |
+| Período de análise | Mês calendário | Sem ciclo customizado |
+| Anexo de comprovante | Não | Apenas dados estruturados |
+
+---
+
+## 3. Papéis e permissões
+
+Existem apenas dois papéis. A simplicidade aqui é intencional.
+
+### 3.1 Admin
+
+- Tudo que um membro pode fazer
+- Convidar e remover membros
+- Criar, editar e arquivar veículos
+- Criar, editar e arquivar postos
+- Editar e excluir **qualquer** abastecimento
+- Transferir o papel de admin para outro membro
+
+### 3.2 Membro
+
+- Registrar abastecimentos
+- Visualizar todos os dados da casa, sem exceção
+- Editar e excluir **apenas** os abastecimentos que ele mesmo registrou
+- Criar postos novos durante o registro (via opção "Outro")
+- Exportar dados
+
+### 3.3 Regras de papel
+
+- A primeira pessoa a criar a casa se torna admin automaticamente
+- Uma casa sempre precisa ter no mínimo um admin
+- Um admin não pode se rebaixar a membro se for o único admin
+- Ao remover um membro, os abastecimentos dele permanecem no histórico com o nome preservado
+
+---
+
+## 4. Modelo de dados
+
+Nomes de campo em português para manter coerência com o domínio. Todos os IDs são UUID v4. Todos os timestamps em UTC, apresentados em `America/Sao_Paulo`.
+
+### 4.1 `casa`
+
+| Campo | Tipo | Obrigatório | Regra |
+|---|---|---|---|
+| `id` | uuid | sim | PK |
+| `nome` | string(60) | sim | Ex: "Casa dos Moreno" |
+| `criada_em` | timestamp | sim | |
+| `atualizado_em` | timestamp | sim | Mantido por trigger, usado no pull incremental (13.6) |
+
+**Restrições:**
+- Uma casa nunca é criada por `insert` direto. A criação acontece exclusivamente pela função `criar_casa`, que cria a casa e o usuário admin na mesma transação. Ver 13.4
+- Alteração restrita a admin da própria casa
+
+### 4.2 `usuario`
+
+| Campo | Tipo | Obrigatório | Regra |
+|---|---|---|---|
+| `id` | uuid | sim | PK, **igual ao `id` de `auth.users`** do Supabase. Ver 13.4 |
+| `casa_id` | uuid | sim | FK para `casa` |
+| `email` | string | sim | Vem do Google, não editável |
+| `nome` | string(60) | sim | Vem do Google, editável pelo usuário |
+| `foto_url` | string | não | Avatar do Google |
+| `papel` | enum | sim | `admin` ou `membro` |
+| `criado_em` | timestamp | sim | |
+| `atualizado_em` | timestamp | sim | Mantido por trigger, usado no pull incremental (13.6) |
+| `removido_em` | timestamp | não | Soft delete, preserva histórico |
+
+**Restrições:**
+- Um usuário pertence a exatamente uma casa na v1. `casa_id` é `NOT NULL`
+- **Não existe insert direto em `usuario`.** A linha é criada exclusivamente por uma das duas funções `SECURITY DEFINER` da seção 13.4: `criar_casa` (cria a casa e o usuário como `admin`) ou `aceitar_convite` (cria o usuário como `membro` na casa do convite). Permitir insert por policy deixaria qualquer autenticado que descobrisse um `casa_id` se inserir numa casa alheia
+- Usuário autenticado **sem linha em `usuario`** é o critério de "não pertence a nenhuma casa" da seção 6.2, e é o que leva ao onboarding. Não existe usuário com `casa_id` nulo
+- O próprio usuário pode alterar apenas `nome` e `foto_url`. `papel` e `removido_em` só por admin
+- Não existe delete. A saída da casa é o soft delete em `removido_em`
+
+**Nota operacional: como remover alguém de vez.** Todas as FKs do modelo são `on delete restrict`, inclusive a de `usuario` para `auth.users`. Isso é proposital, para que um delete acidental não leve histórico embora, mas tem uma consequência prática: **apagar o usuário pelo painel do Supabase falha enquanto ele tiver abastecimentos registrados**, e sempre terá, porque a regra 3.3 manda preservar o histórico de quem saiu.
+
+A saída correta para um pedido de remoção definitiva não é apagar a linha, é **anonimizar**: preencher `removido_em` e substituir `nome` e `email` por algo sem identificação, mantendo o `id`, a FK e todos os abastecimentos intactos. O histórico continua consistente, os totais de meses passados não mudam, e a pessoa deixa de estar identificada nos registros. Apagar a linha não é uma opção suportada pelo modelo.
+
+### 4.3 `veiculo`
+
+| Campo | Tipo | Obrigatório | Regra |
+|---|---|---|---|
+| `id` | uuid | sim | PK |
+| `casa_id` | uuid | sim | FK |
+| `apelido` | string(30) | sim | Único dentro da casa. Ex: "Civic do pai" |
+| `tipo` | enum | sim | `carro` ou `moto` |
+| `cor` | enum | sim | Uma das 8 cores da paleta (seção 8.2) |
+| `combustiveis_aceitos` | array de enum | sim | Mínimo 1 item. Valores: `gasolina`, `etanol`, `diesel`, `gnv` |
+| `combustivel_padrao` | enum | sim | Deve estar contido em `combustiveis_aceitos` |
+| `marca` | string(40) | não | |
+| `modelo` | string(40) | não | |
+| `ano` | integer | não | Entre 1950 e ano atual + 1 |
+| `placa` | string(8) | não | Sem validação de formato |
+| `meta_mensal` | decimal(10,2) | não | **Reservado para v2**, não usar na v1 |
+| `arquivado_em` | timestamp | não | Soft delete |
+| `criado_em` | timestamp | sim | |
+| `atualizado_em` | timestamp | sim | Mantido por trigger, usado no pull incremental (13.6) |
+
+**Restrições:**
+- Um veículo nunca é excluído fisicamente, apenas arquivado
+- Veículo arquivado não aparece no seletor do formulário nem na lista principal, mas continua no histórico e nos totais de meses passados
+- `combustivel_padrao` deve estar contido em `combustiveis_aceitos`, garantido por `check` no banco
+- `apelido` único entre os veículos da casa, garantido por índice único no banco
+- `cor` deve ser única entre os veículos ativos da casa, mas **sem constraint no Postgres**. A regra tem exceção — quando as 8 cores estão em uso, a repetição é permitida com aviso — e uma constraint bloquearia o nono veículo. A verificação e o aviso vivem apenas no cliente. É validação de conveniência, não regra de segurança
+- Criar e editar veículo exige conexão (7.4), portanto não passa pelo outbox
+
+### 4.4 `posto`
+
+| Campo | Tipo | Obrigatório | Regra |
+|---|---|---|---|
+| `id` | uuid | sim | PK |
+| `casa_id` | uuid | sim | FK |
+| `apelido` | string(50) | sim | Ex: "Shell da Av. Brasil" |
+| `bandeira` | enum | não | `shell`, `ipiranga`, `petrobras`, `ale`, `branca`, `outra` |
+| `favorito` | boolean | sim | Default `false` |
+| `arquivado_em` | timestamp | não | |
+| `criado_em` | timestamp | sim | |
+| `atualizado_em` | timestamp | sim | Mantido por trigger, usado no pull incremental (13.6) |
+
+**Restrições:**
+- **Nenhuma constraint de unicidade de `apelido` no banco.** A duplicata do tipo "Shell Av Brasil" e "shell av brasil" é cosmética, e garanti-la no Postgres exigiria extensão `unaccent`, função wrapper immutable e coluna gerada. Complexidade desproporcional para quatro pessoas cadastrando posto
+- A prevenção fica no cliente, no momento da criação: normalizar o apelido digitado (minúsculas, sem acento, espaços colapsados) e comparar com os postos existentes da casa. Se houver semelhante, avisar "Já existe um posto com nome parecido: X. Usar esse?", com opção de criar mesmo assim
+- Se passar duplicata, o admin arquiva a errada
+- **Insert liberado a qualquer membro da casa**, conforme 3.2 e 5.9: o membro cria posto novo durante o registro pela opção "Outro". Update e arquivamento restritos a admin. Se um membro digitar errado, o admin corrige
+- Criar posto exige conexão (7.4), portanto não passa pelo outbox
+
+### 4.5 `abastecimento`
+
+Entidade central.
+
+| Campo | Tipo | Obrigatório | Regra |
+|---|---|---|---|
+| `id` | uuid | sim | **Gerado no cliente**, ver seção 7 |
+| `casa_id` | uuid | sim | FK |
+| `veiculo_id` | uuid | sim | FK, veículo deve estar ativo no momento do registro |
+| `data` | date | sim | Não pode ser futura |
+| `valor_total` | decimal(10,2) | sim | Maior que 0, máximo 99999.99 |
+| `litros` | decimal(8,3) | não | Maior que 0 se informado |
+| `preco_litro` | decimal(6,3) | não | Derivado, ver 5.1 |
+| `odometro` | integer | não | Maior ou igual a 0, máximo 9999999 |
+| `tanque_cheio` | boolean | sim | Default `false` |
+| `posto_id` | uuid | não | FK |
+| `combustivel` | enum | não | Ver regra 5.2 |
+| `registrado_por_id` | uuid | sim | FK para `usuario`, imutável após criação |
+| `pagante_id` | uuid | sim | FK para `usuario`, editável |
+| `observacao` | text(280) | não | Campo livre, útil para casos atípicos |
+| `criado_em` | timestamp | sim | |
+| `atualizado_em` | timestamp | sim | Usado na resolução de conflito |
+| `deletado_em` | timestamp | não | Soft delete obrigatório por causa do offline |
+
+**Índices recomendados:** `(casa_id, data DESC)`, `(veiculo_id, data DESC)`, `(veiculo_id, odometro)` filtrando `deletado_em IS NULL`.
+
+#### Representação numérica
+
+Os tipos da tabela acima são os do **Postgres**. No JavaScript, incluindo Dexie, formulário e funções de domínio, os mesmos campos são **inteiros na menor unidade**, conforme a convenção da seção 13.8. A conversão acontece em exatamente dois lugares: no mapper do sync (13.6) e na formatação para exibição (8.5).
+
+| Campo | Postgres | JavaScript e Dexie | Fator | Exemplo |
+|---|---|---|---|---|
+| `valor_total` | `numeric(10,2)` | centavos, inteiro | 100 | `R$ 123,45` → `12345` |
+| `litros` | `numeric(8,3)` | mililitros, inteiro | 1000 | `41,732 L` → `41732` |
+| `preco_litro` | `numeric(6,3)` | **milirreais** por litro, inteiro | 1000 | `R$ 5,899/L` → `5899` |
+| `odometro` | `integer` | quilômetros, inteiro | 1 | `84120 km` → `84120` |
+
+`preco_litro` não cabe em centavos: `R$ 5,899/L` seriam 589,9 centavos, e float é proibido. Milirreais dão exatidão nas 3 casas que a seção 8.5 exige na exibição.
+
+**Restrições:**
+- Único conjunto de operações que funciona offline (7.4), portanto o único que passa pelo outbox
+- `registrado_por_id` é imutável após a criação, garantido por trigger no banco além da policy
+- Não existe delete físico. Exclusão é `update` em `deletado_em`, e a ausência de policy de delete (13.5) bloqueia o `DELETE` por padrão
+
+### 4.6 `convite`
+
+Materializa a regra 5.10. O convidado **nunca lê esta tabela**: a resolução do token acontece dentro da função `aceitar_convite` (13.4), que roda como `SECURITY DEFINER`.
+
+| Campo | Tipo | Obrigatório | Regra |
+|---|---|---|---|
+| `id` | uuid | sim | PK |
+| `casa_id` | uuid | sim | FK para `casa` |
+| `token` | string | sim | Único. Gerado no banco, aleatório, opaco |
+| `expira_em` | timestamp | sim | Criação + 7 dias |
+| `usado_em` | timestamp | não | Preenchido no aceite. Convite usado é inválido |
+| `usado_por_id` | uuid | não | FK para `usuario`. Quem aceitou |
+| `criado_por_id` | uuid | sim | FK para `usuario`. O admin que gerou o link |
+| `criado_em` | timestamp | sim | |
+
+**Restrições:**
+- Insert e select restritos a admin da própria casa. O convite é visível apenas para quem administra a casa
+- Um convite é válido se `usado_em is null` e `expira_em > now()`. Ambas as condições são verificadas dentro de `aceitar_convite`
+- Não faz parte do espelho do Dexie. É operação online, rara, e não alimenta nenhuma tela offline
+
+---
+
+## 5. Regras de negócio
+
+### 5.1 Derivação de valores
+
+O trio `valor_total`, `litros` e `preco_litro` é matematicamente redundante. `valor_total` é sempre obrigatório.
+
+1. Se o usuário informar `litros`, calcular `preco_litro = valor_total / litros`, arredondado para 3 casas
+2. Se o usuário informar `preco_litro`, calcular `litros = valor_total / preco_litro`, arredondado para 3 casas
+3. Se informar ambos, respeitar o que foi digitado e recalcular o terceiro apenas se houver inconsistência maior que 1%. Nesse caso, exibir aviso e priorizar `valor_total` e `litros`
+4. Se informar nenhum, ambos ficam nulos e o abastecimento entra apenas nos totais de gasto
+
+### 5.2 Combustível
+
+Combustível é propriedade do **veículo**, não do abastecimento. O formulário se adapta:
+
+- Veículo com **um único** combustível aceito: campo não é exibido, preenchido automaticamente com `combustivel_padrao`
+- Veículo com **dois ou mais** combustíveis aceitos (flex): exibir seletor com o padrão pré-selecionado, alterável em um toque
+- O valor gravado em `abastecimento.combustivel` deve pertencer a `veiculo.combustiveis_aceitos`
+
+### 5.3 Consumo médio (km/l)
+
+Só é calculado pelo método **tanque a tanque**, entre dois abastecimentos consecutivos do mesmo veículo marcados como `tanque_cheio = true`, ambos com `odometro` preenchido.
+
+```
+consumo = (odometro_atual - odometro_anterior) / litros_atual
+```
+
+Onde `litros_atual` é a quantidade do abastecimento que **fecha** o intervalo.
+
+**Condições de exibição:**
+- Se não houver dois tanques cheios com odômetro, o consumo não é exibido. Não mostrar zero, traço ou placeholder de erro. O bloco simplesmente não aparece
+- Abastecimentos parciais entre dois cheios entram no custo total, mas o cálculo do intervalo em que eles ocorrem fica impreciso. Nesse caso, somar os litros de todos os abastecimentos do intervalo (parciais + o cheio final) e marcar o resultado como aproximado
+- Consumo médio do veículo é a média ponderada de todos os intervalos válidos, não a média simples
+
+### 5.4 Custo por quilômetro (R$/km)
+
+```
+custo_por_km = soma(valor_total no período) / (maior_odometro - menor_odometro no período)
+```
+
+Exige no mínimo 2 registros com odômetro para o veículo no período. Caso contrário, não exibir.
+
+### 5.5 Validações do odômetro
+
+1. Se `odometro` for **menor** que o odômetro do último abastecimento anterior do mesmo veículo, exibir aviso não bloqueante: "Esse valor é menor que o último registrado (X km). Confere?" com opções "Corrigir" e "Salvar assim mesmo"
+2. Se a diferença for **maior que 2000 km** desde o registro anterior, exibir o mesmo tipo de aviso
+3. Nunca bloquear o salvamento. Registros fora de ordem cronológica e erros de digitação são legítimos e o usuário sabe melhor do que o app
+
+### 5.6 Data
+
+- Data futura é **bloqueada**
+- Data retroativa é permitida sem limite
+- O formulário abre sempre com a data de hoje
+- Fuso horário fixo em `America/Sao_Paulo` para determinar o que é "hoje"
+
+### 5.7 Edição e exclusão
+
+- Pode editar ou excluir: o autor (`registrado_por_id`) ou qualquer admin
+- `registrado_por_id` nunca muda
+- `pagante_id` pode ser alterado
+- Exclusão é sempre soft delete (`deletado_em`), obrigatório para o funcionamento do offline
+- Registro excluído desaparece de toda a interface, incluindo totais históricos
+
+### 5.8 Arquivamento de veículo
+
+- Veículo vendido ou fora de uso é arquivado, nunca excluído
+- Abastecimentos do veículo arquivado permanecem íntegros
+- Meses passados mantêm o veículo na quebra por veículo
+- Mês corrente não exibe veículo arquivado se ele não teve abastecimento no período
+- Deve existir ação de desarquivar
+
+### 5.9 Postos
+
+- A lista do seletor exibe primeiro os favoritos, depois os demais por frequência de uso
+- A opção "Outro" abre campo de texto livre
+- Ao salvar um abastecimento com posto novo, perguntar em um toque: "Salvar como favorito?"
+- Após 3 usos, um posto não favorito recebe sugestão automática de promoção
+
+### 5.10 Convite de membros
+
+- Admin gera um link de convite contendo token
+- O token expira em 7 dias
+- Ao abrir o link, o convidado faz login com Google e entra na casa como `membro`
+- Um link já usado é invalidado
+
+---
+
+## 6. Telas e fluxos
+
+### 6.1 Navegação
+
+Tab bar inferior fixa com 3 abas e um botão de ação central em destaque:
+
+```
+[ Início ]   [ Veículos ]   ( + )   [ Histórico ]   [ Ajustes ]
+```
+
+O botão `(+)` é visualmente elevado e sempre acessível com o polegar. Ajustes pode viver na tab bar ou no canto superior do Início, a critério do layout final.
+
+### 6.2 Login
+
+- Tela única com o nome do app e um botão "Entrar com Google"
+- Após autenticar: se o usuário não pertence a nenhuma casa, vai para onboarding. Se pertence, vai direto ao Início
+
+### 6.3 Onboarding
+
+Somente para quem não tem casa.
+
+1. Escolha: "Criar uma casa" ou "Tenho um convite"
+2. Se criar: nome da casa
+3. Cadastro do primeiro veículo: apelido, tipo, cor, combustíveis aceitos
+4. Tela final com dica sobre instalar o app na tela inicial
+
+### 6.4 Início (dashboard)
+
+Ordem vertical fixa:
+
+1. **Cabeçalho:** seletor de mês com setas para navegar. Mês corrente por padrão
+2. **Total do mês:** número grande e dominante, em reais. Abaixo, em texto pequeno: "N abastecimentos" e a variação percentual contra o mês anterior
+3. **Quebra por veículo:** lista de cards, um por veículo com gasto no período, ordenada por valor decrescente. Cada card exibe:
+   - Barra vertical fina na cor do veículo, à esquerda
+   - Apelido
+   - Valor absoluto em destaque
+   - Percentual do total
+   - `R$/km` em texto discreto, **apenas se** houver dados suficientes (regra 5.4)
+4. **Quebra por pessoa:** lista compacta com nome e valor pago no período
+5. **Últimos abastecimentos:** 5 registros mais recentes, com link "Ver tudo" para o Histórico
+6. **Evolução:** gráfico de barras dos últimos 6 meses, total da casa
+
+**Estado vazio:** se não houver abastecimentos no mês, substituir os blocos 2 a 5 por uma mensagem única com o botão de registrar.
+
+### 6.5 Novo abastecimento
+
+Aberto pelo botão `(+)`. Tela cheia ou bottom sheet alto.
+
+**Pré-preenchimento ao abrir:**
+- Data: hoje
+- Veículo: o último abastecido **por este usuário**
+- Pagante: o usuário logado
+- Tanque cheio: `false`
+
+**Seção obrigatória, sempre visível:**
+1. Seletor de veículo, horizontal, com chips coloridos
+2. Campo de valor, teclado numérico, com foco automático ao abrir
+3. Data
+
+**Seção opcional, recolhida atrás de "Mais detalhes":**
+4. Litros
+5. Odômetro
+6. Toggle "Enchi o tanque"
+7. Posto
+8. Combustível (apenas se veículo flex)
+9. Pagante (apenas se diferente do usuário logado, acessível em um toque)
+10. Observação
+
+O caso comum precisa ser: abrir, digitar o valor, salvar. Três toques.
+
+### 6.6 Veículos
+
+**Lista:** um card por veículo ativo, com cor, apelido, gasto do mês corrente e consumo médio quando disponível. Veículos arquivados ficam atrás de um filtro.
+
+**Detalhe do veículo:**
+- Cabeçalho com apelido, cor, marca, modelo, placa
+- Gasto do mês, gasto total acumulado
+- Consumo médio e custo por km, com o aviso de aproximação quando houver parciais
+- Gráfico de evolução mensal do veículo
+- Histórico filtrado desse veículo
+- Ações: editar, arquivar
+
+### 6.7 Histórico
+
+- Lista cronológica reversa, agrupada por mês com subtotal em cada cabeçalho de grupo
+- Cada linha: data, ponto colorido do veículo, apelido, posto, valor alinhado à direita com números tabulares
+- Filtros: veículo, pessoa, posto, intervalo de datas, combustível
+- Toque na linha abre o detalhe com opção de editar e excluir, respeitando a permissão da regra 5.7
+- Paginação por scroll infinito
+
+### 6.8 Ajustes
+
+- Perfil (nome editável, foto, e-mail)
+- Membros da casa, com convite e remoção para admin
+- Gerenciamento de postos
+- Exportação (seção 9)
+- Sobre e sair
+
+---
+
+## 7. Sincronização offline
+
+Esta é a única complexidade técnica real do projeto e merece atenção na implementação.
+
+### 7.1 Estratégia
+
+1. **UUID gerado no cliente** no instante do registro. O servidor nunca gera ID de abastecimento
+2. Persistência local em IndexedDB, com a base local sendo a fonte de verdade da interface
+3. **Outbox:** fila de operações pendentes (`criar`, `atualizar`, `deletar`) com timestamp local
+4. Ao recuperar conexão, a fila é drenada em ordem
+5. Leitura: sincronização incremental por `atualizado_em`, puxando o que mudou desde o último sync
+
+### 7.2 Resolução de conflito
+
+- **Last-write-wins** comparando `atualizado_em`
+- Conflito real é quase impossível no uso previsto, já que cada pessoa registra o próprio abastecimento. Só edição simultânea do mesmo registro por autor e admin colidiria
+- Exclusão sempre vence atualização, independente do timestamp
+- Criação com UUID já existente é tratada como idempotente, não como erro
+
+### 7.3 Interface
+
+- Registro ainda não sincronizado exibe indicador discreto (ponto ou ícone de nuvem) na linha do histórico
+- Banner sutil no topo quando offline: "Sem conexão. Seus registros serão enviados depois"
+- Nunca bloquear o formulário por falta de conexão
+- Nunca exibir spinner de carregamento sobre dados que já existem localmente
+
+### 7.4 Escopo do offline
+
+- **Registrar, editar e excluir abastecimento:** funciona offline
+- **Criar ou editar veículo, posto e membro:** requer conexão. São operações raras e evitam classe inteira de conflito
+- **Dashboard e histórico:** leem da base local, funcionam offline com os dados já sincronizados
+
+---
+
+## 8. Design
+
+### 8.1 Direção
+
+Sóbrio e funcional, referência de app bancário. Fundo neutro, sem gradiente decorativo, sem ilustração. A cor existe para **identificar veículo**, nunca para decorar. Hierarquia construída com tamanho, peso e espaçamento, não com cor.
+
+### 8.2 Paleta de veículos
+
+Oito cores fechadas, escolhidas na criação do veículo. Sem color picker livre, para garantir contraste e distinção mútua.
+
+| Nome | Hex |
+|---|---|
+| Azul | `#2563EB` |
+| Verde | `#059669` |
+| Âmbar | `#D97706` |
+| Vermelho | `#DC2626` |
+| Roxo | `#7C3AED` |
+| Ciano | `#0891B2` |
+| Rosa | `#DB2777` |
+| Ardósia | `#475569` |
+
+**Aplicação da cor:** barra vertical de 3 a 4px na lateral do card, ponto de 8px ao lado do apelido em listas, preenchimento de fatia ou barra em gráficos, borda do chip selecionado no formulário. Nunca como fundo de bloco grande, nunca como cor de texto de conteúdo.
+
+#### Cor de identidade e cor semântica são conjuntos disjuntos
+
+Identidade e semântica são dois eixos separados, e nenhum hex pertence aos dois:
+
+- **Cor de identidade** é a paleta de veículo acima. Responde "de qual veículo é isso"
+- **Cor semântica** comunica consequência de ação, como perigo numa exclusão. Responde "o que acontece se eu tocar"
+
+Reusar um hex da paleta de veículo como cor semântica é proibido. Se o Vermelho de veículo fosse também a cor de perigo, o mesmo vermelho passaria a significar "veículo Vermelho" ou "cuidado" conforme o contexto, e a leitura instantânea que justifica a paleta fechada se perde.
+
+A cor semântica de perigo é um vermelho próprio, mais escuro e menos saturado que o Vermelho de veículo, para que os dois nunca sejam confundidos:
+
+| Uso | Hex |
+|---|---|
+| Perigo sobre superfície clara | `#991B1B` |
+| Perigo sobre superfície escura | `#B91C1C` |
+
+**Cor nunca é o único portador da mensagem.** Toda ação destrutiva leva ícone e texto, além da cor, e confirmação conforme a 8.6. Qualquer cor semântica que venha a ser necessária depois segue as duas regras: fora da paleta de veículo, e nunca sozinha.
+
+### 8.3 Neutros e tema
+
+Suportar tema claro e escuro seguindo a preferência do sistema, com alternância manual em Ajustes. Definir os neutros como escala de 50 a 900 e usar exclusivamente essa escala para fundo, superfície, borda e texto.
+
+### 8.4 Tipografia
+
+- Família de interface neutra e legível (Inter, ou a stack nativa do sistema)
+- **Números tabulares obrigatórios** em todo valor monetário, medida e data: `font-variant-numeric: tabular-nums`. Sem isso os valores não alinham em coluna e o app perde o ar de ferramenta séria
+- Valor monetário sempre com peso maior que o rótulo que o acompanha
+- Total do mês no dashboard: maior elemento tipográfico do app inteiro
+
+### 8.5 Formatação
+
+- Moeda: `R$ 1.234,56`, sempre com separador de milhar e duas casas
+- Litros: 2 casas, sufixo ` L`
+- Preço por litro: 3 casas, formato `R$ 5,899/L`
+- Odômetro: separador de milhar, sufixo ` km`
+- Consumo: 1 casa, sufixo ` km/L`
+- Data em listas: `12 ago`. Data em detalhe: `12 de agosto de 2026`
+
+### 8.6 Regras de interação
+
+- Área de toque mínima de 44x44px
+- Ações primárias na metade inferior da tela, alcançáveis com o polegar
+- Nenhuma ação destrutiva sem confirmação
+- Nenhum modal com mais de uma decisão
+- Estados vazios sempre com ação sugerida, nunca só texto
+
+---
+
+## 9. Exportação
+
+### 9.1 Resumo do mês para WhatsApp
+
+Botão que gera texto puro e aciona a Web Share API. Formato:
+
+```
+Abastecimentos de agosto/2026
+
+Total: R$ 1.240,50 em 8 abastecimentos
+
+Civic do pai: R$ 520,00 (42%)
+Onix da mãe: R$ 380,50 (31%)
+Gol: R$ 240,00 (19%)
+Moto: R$ 100,00 (8%)
+
+Quem pagou:
+Leonardo: R$ 640,00
+Pai: R$ 600,50
+```
+
+Esta funcionalidade é a ponte de transição para sair do grupo de WhatsApp sem atrito social. Merece prioridade alta na v1.
+
+### 9.2 Relatório PDF mensal
+
+Gerado no cliente, sem dependência de servidor. Conteúdo: cabeçalho com casa e mês, total, quebra por veículo, quebra por pessoa e tabela completa dos abastecimentos do período.
+
+---
+
+## 10. Fora de escopo da v1
+
+Registrado aqui para não ser reintroduzido por engano durante a implementação:
+
+- Foto ou anexo de cupom fiscal
+- Acerto de contas, saldo entre pessoas, divisão de despesa
+- Meta ou orçamento mensal (campo `meta_mensal` já reservado no modelo)
+- Importação do histórico do WhatsApp
+- Manutenção, IPVA, seguro, multa e qualquer despesa que não seja combustível
+- Geolocalização e busca de postos por proximidade
+- Notificações push
+- Múltiplas casas por usuário
+- Ciclo de período customizado
+
+## 11. Candidatos para a v2
+
+Em ordem sugerida de valor:
+
+1. **Comparativo de custo por km entre veículos de combustíveis diferentes.** A frota é mista (flex, gasolina puro e diesel) e comparar R$/km real entre eles é uma análise que quase nenhum app de mercado entrega. É a maior oportunidade específica deste caso
+2. Meta mensal por veículo ou geral, com alerta ao ultrapassar
+3. Calculadora de vantagem etanol vs gasolina para o veículo flex, usando o preço real dos postos registrados
+4. Evolução do preço médio por litro ao longo do tempo, por posto
+5. Registro de outras despesas do veículo
+
+---
+
+## 12. Critérios de aceite da v1
+
+A v1 está pronta quando todas as afirmações abaixo forem verdadeiras:
+
+1. Um usuário novo consegue entrar com Google, criar uma casa e cadastrar um veículo sem instrução externa
+2. Um abastecimento comum é registrado em 3 toques a partir da tela inicial
+3. O formulário salva com apenas veículo, data e valor preenchidos
+4. Um abastecimento registrado em modo avião aparece imediatamente no histórico e é sincronizado ao voltar a conexão, sem duplicar
+5. O dashboard exibe o total do mês corrente e a quebra por veículo, com percentual correto
+6. O consumo médio aparece para o veículo que tem dois tanques cheios com odômetro, e não aparece para os demais
+7. Odômetro regressivo gera aviso e permite salvar
+8. Data futura é rejeitada
+9. Um membro não consegue editar o abastecimento de outro membro; um admin consegue
+10. Veículo arquivado some do formulário mas continua nos totais de meses anteriores
+11. O veículo flex mostra seletor de combustível; o veículo a diesel não mostra o campo
+12. O resumo do mês gera texto correto e abre o compartilhamento nativo
+13. O app é instalável na tela inicial e abre sem barra de navegador
+14. Todos os valores monetários alinham em coluna no histórico
+
+---
+
+## 13. Arquitetura técnica
+
+### 13.1 Decisão central
+
+**SPA local-first, sem backend próprio.** O cliente conversa direto com o Supabase. Não existe camada de API intermediária, não existe servidor de aplicação, não existe função serverless na v1.
+
+A consequência mais importante disso: **toda regra de segurança precisa viver no banco, via Row Level Security.** Qualquer validação que exista apenas no JavaScript é contornável pelo devtools. O código do cliente valida para dar boa experiência; o Postgres valida para valer.
+
+### 13.2 Stack
+
+| Camada | Escolha | Motivo |
+|---|---|---|
+| Build e dev server | Vite | SPA estática limpa, sem SSR brigando com offline-first |
+| UI | React 19 + TypeScript | Ecossistema maduro para PWA e IndexedDB |
+| Estilo | Tailwind CSS | Escala de neutros e tokens batem com a seção 8 |
+| Componentes | shadcn/ui | Primitivos acessíveis, visual sóbrio, código no projeto |
+| Base local | Dexie (IndexedDB) | API sã sobre IndexedDB, `useLiveQuery` reativo |
+| Backend | Supabase | Postgres, Auth Google e RLS no tier gratuito |
+| Validação | Zod | Schema único compartilhado entre formulário e sync |
+| Formulário | react-hook-form | Integra com Zod, poucas re-renderizações |
+| Gráficos | Recharts | Suficiente para barras e evolução mensal |
+| PDF | @react-pdf/renderer | Geração no cliente, sem servidor |
+| Datas | date-fns + date-fns-tz | Fuso fixo `America/Sao_Paulo` |
+| PWA | vite-plugin-pwa | Workbox configurado com pouca cerimônia |
+| Hospedagem | Vercel, plano Hobby | Build estático, deploy por push |
+| Domínio | `*.vercel.app` gratuito | Custo zero. Domínio próprio fica para depois |
+
+**Descartados e por quê:**
+- **Next.js:** SSR e server components não agregam num app que precisa funcionar offline e renderizar de base local. Só adicionaria configuração para depois ser desligada
+- **Clojure e ClojureScript:** o trabalho pesado aqui é service worker, IndexedDB e PWA, onde o ferramental JS está muito à frente. Como não existe backend, a força do Clojure não entra em jogo
+- **PowerSync e ElectricSQL:** resolvem conflito multiusuário pesado, problema que este app não tem. Ver 13.6
+
+### 13.3 Estado e fluxo de dados
+
+Regra inviolável: **a interface nunca lê da rede.** Todo componente lê do Dexie via `useLiveQuery`. A sincronização escreve no Dexie e a interface reage sozinha. Isso elimina spinner, estado de carregamento e tratamento de erro de rede espalhado pelos componentes.
+
+```
+Componente  <--(useLiveQuery)--  Dexie (IndexedDB)  <--(sync)-->  Supabase
+```
+
+Não é necessário TanStack Query nem cache de servidor. O Dexie **é** o cache. Estado de interface efêmero (aba ativa, sheet aberto) fica em `useState` local ou num store mínimo.
+
+### 13.4 Autenticação
+
+- Supabase Auth com provider Google, configurado num projeto do Google Cloud (gratuito)
+- **`usuario.id` é igual ao `auth.users.id`.** Isso simplifica todas as policies, que passam a comparar direto com `auth.uid()`
+- A chave `anon` do Supabase é pública por natureza e pode ir no bundle. A segurança vem inteiramente da RLS, não do sigilo da chave
+
+**Não existe trigger em `auth.users` criando linha em `public.usuario`, e não existe policy de insert em `usuario`.** Um insert liberado permitiria que qualquer autenticado que descobrisse um `casa_id` se inserisse numa casa alheia, e a RLS não tem como distinguir "estou entrando na casa certa" de "estou invadindo". Entrar numa casa é uma operação com regra de negócio, não um insert.
+
+As duas únicas portas de entrada são funções `SECURITY DEFINER`, que rodam com privilégio elevado e por isso **precisam validar tudo internamente**, sempre a partir de `auth.uid()` e nunca de um id recebido por parâmetro:
+
+**`criar_casa(p_nome text) -> uuid`**
+1. Rejeita se `auth.uid()` for nulo
+2. Rejeita se já existir linha em `usuario` para `auth.uid()`. Um usuário pertence a exatamente uma casa (4.2), então quem já tem casa não cria outra
+3. Insere a casa e o `usuario` com `papel = 'admin'`, lendo nome, e-mail e foto do próprio token, **na mesma transação**. Isso garante a regra 3.3 de que a primeira pessoa é admin e que nunca existe casa sem admin
+4. Retorna o `casa_id`
+
+**`aceitar_convite(p_token text) -> uuid`**
+1. Rejeita se `auth.uid()` for nulo
+2. Rejeita se já existir linha em `usuario` para `auth.uid()`
+3. Busca o convite pelo token. Rejeita se não existir, se `usado_em` não for nulo ou se `expira_em` já passou
+4. Insere o `usuario` com `papel = 'membro'` e o `casa_id` **do convite**, nunca de parâmetro
+5. Marca o convite com `usado_em = now()` e `usado_por_id`, invalidando o link (5.10)
+6. Passos 3 a 5 na mesma transação, com o convite travado por `for update` para que dois aceites simultâneos do mesmo link não passem os dois
+7. Retorna o `casa_id`
+
+Os parâmetros levam prefixo `p_` porque colidiriam com o nome da coluna dentro do corpo da função, e o plpgsql recusa referência ambígua. Consequência no cliente: `supabase.rpc('criar_casa', { p_nome })` e `supabase.rpc('aceitar_convite', { p_token })`.
+
+Consequência para o cliente: depois do login com Google, o app consulta `usuario` por `auth.uid()`. Se a linha existe, vai para o Início. Se não existe, vai para o onboarding, que chama uma das duas funções via `supabase.rpc`.
+
+### 13.5 Row Level Security
+
+Duas funções auxiliares resolvem quase tudo. Ambas são `security definer` para não recursar na RLS da própria tabela `usuario`, e ambas filtram `removido_em`: quem saiu da casa não é membro nem admin de nada.
+
+```sql
+create or replace function public.casa_do_usuario()
+returns uuid language sql stable security definer set search_path = public as $$
+  select casa_id from usuario
+  where id = auth.uid() and removido_em is null
+$$;
+
+create or replace function public.eh_admin()
+returns boolean language sql stable security definer set search_path = public as $$
+  select coalesce(
+    (select papel = 'admin' from usuario
+     where id = auth.uid() and removido_em is null),
+    false)
+$$;
+```
+
+**Regra geral de toda policy de update do projeto: o `with check` é obrigatório e espelha o `using`.** Sem ele, o `using` autoriza a linha de origem mas nada impede que o update mova a linha para fora do escopo — trocar o `casa_id` e empurrar o registro para outra casa, por exemplo. `using` diz quais linhas posso tocar; `with check` diz em que estado posso deixá-las. As duas cláusulas são necessárias.
+
+Policies de `abastecimento`, que materializam a regra 5.7:
+
+```sql
+alter table abastecimento enable row level security;
+
+create policy ler on abastecimento for select
+  using (casa_id = casa_do_usuario());
+
+create policy criar on abastecimento for insert
+  with check (casa_id = casa_do_usuario()
+              and registrado_por_id = auth.uid());
+
+create policy alterar on abastecimento for update
+  using (casa_id = casa_do_usuario()
+         and (registrado_por_id = auth.uid() or eh_admin()))
+  with check (casa_id = casa_do_usuario()
+              and (registrado_por_id = auth.uid() or eh_admin()));
+```
+
+**Não criar policy de `delete` em nenhuma tabela.** A exclusão é sempre soft delete, portanto um `update` em `deletado_em`, `arquivado_em` ou `removido_em`. Sem policy de delete, o `DELETE` físico fica bloqueado por padrão, que é exatamente o desejado.
+
+Nas demais tabelas, a leitura é sempre liberada para a casa inteira (`casa_id = casa_do_usuario()`), coerente com a decisão de que todos veem tudo. A escrita varia por tabela e **não** é uniformemente restrita a admin:
+
+| Tabela | Insert | Update | Delete |
+|---|---|---|---|
+| `casa` | Nenhum. Só via `criar_casa` | `eh_admin()` e casa própria | Nenhum |
+| `usuario` | Nenhum. Só via `criar_casa` e `aceitar_convite` | `id = auth.uid()` para `nome` e `foto_url`; `eh_admin()` para `papel` e `removido_em` | Nenhum |
+| `veiculo` | `eh_admin()` | `eh_admin()` | Nenhum |
+| `posto` | Qualquer membro da casa | `eh_admin()` | Nenhum |
+| `abastecimento` | Membro da casa, com `registrado_por_id = auth.uid()` | Autor ou admin | Nenhum |
+| `convite` | `eh_admin()` | Nenhum. Só via `aceitar_convite` | Nenhum |
+
+Notas sobre as duas linhas que fogem do padrão:
+
+- **`posto` aceita insert de qualquer membro** porque a 3.2 e a 5.9 dão ao membro o direito de criar posto durante o registro, pela opção "Outro". O que ele não pode é editar nem arquivar posto existente
+- **`usuario` tem dois updates com escopos diferentes** de coluna. O Postgres não restringe coluna por policy, então a separação é feita por trigger que rejeita alteração de `papel`, `casa_id` ou `removido_em` quando `auth.uid()` não é admin. A regra 3.3 de casa nunca ficar sem admin também vive nesse trigger
+
+Triggers obrigatórios. É onde vive tudo que policy não sabe expressar: policy autoriza linha, não sabe dizer "esta coluna não mudou" nem comparar a linha nova com a antiga.
+
+- `atualizado_em = now()` em todo update de `casa`, `usuario`, `veiculo`, `posto` e `abastecimento`. O pull incremental e a resolução de conflito dependem inteiramente desse campo (13.6), e o timestamp é sempre do servidor: se o cliente mandasse o dele, um relógio adiantado venceria toda edição alheia para sempre
+- Colunas imutáveis de `abastecimento`: `id`, `casa_id`, `registrado_por_id` (4.5) e `criado_em`
+- Coerência de `abastecimento`, em insert e update:
+  - data não futura, com fuso fixo em `America/Sao_Paulo` (5.6). Vive em trigger porque `check` exige função immutable e `now()` é stable
+  - `veiculo_id`, `posto_id`, `pagante_id` e `registrado_por_id` pertencendo à mesma casa do registro. Sem isso, quem descobrisse o uuid de um veículo de outra casa poderia apontar para ele
+  - veículo ativo na criação (4.5), mas não na edição: abastecimento antigo de veículo arquivado continua editável e excluível (5.8)
+  - `combustivel` contido em `veiculo.combustiveis_aceitos` (5.2), verificado só quando o valor entra ou muda, para que remover um combustível do veículo depois não congele o histórico
+- Colunas privilegiadas de `usuario`: `id`, `casa_id`, `email` e `criado_em` imutáveis para todos, `papel` e `removido_em` só por admin, mais a regra 3.3 do último admin
+
+**Ano do veículo:** a 4.3 pede "entre 1950 e ano atual + 1", que também depende de `now()` e por isso não cabe em `check`. Como é metadado decorativo, sem efeito em nenhum cálculo de dinheiro, o banco fica com a faixa grosseira de 1950 a 2100 e o limite exato vive no schema Zod do formulário. É a única regra da especificação cuja fronteira exata não está no banco.
+
+### 13.6 Camada de sincronização
+
+Escrita à mão. O escopo real é pequeno porque o modelo já foi desenhado para isso: UUID no cliente, soft delete e last-write-wins.
+
+**Tabelas no Dexie:** espelho de `casa`, `abastecimento`, `veiculo`, `posto` e `usuario`, mais uma tabela `outbox`. `casa` entra no espelho — é uma linha só, e o nome da casa aparece no cabeçalho do relatório PDF (9.2), que precisa funcionar offline. `convite` fica fora: é operação online e rara, e não alimenta nenhuma tela.
+
+Todas as cinco tabelas espelhadas têm `atualizado_em` mantido por trigger (13.5), porque o pull é incremental por esse campo. Sem ele em `casa`, `veiculo`, `posto` e `usuario`, o pull dessas tabelas não teria por onde filtrar.
+
+**`outbox`:** `{ id, tipo: 'upsert' | 'delete', tabela, payload, criado_local_em, tentativas, erro }`
+
+Na prática, apenas `abastecimento` passa pelo outbox. Veículo, posto e membro exigem conexão (7.4) e são escritos direto no Supabase, com o Dexie atualizado pelo pull seguinte.
+
+**Mapper de unidades:** a fronteira onde inteiro vira decimal e vice-versa. O Dexie guarda os inteiros da menor unidade (centavos, mililitros, milirreais, quilômetros) definidos em 4.5, e o Postgres guarda os `numeric` da seção 4. Toda tradução acontece em um único módulo do sync, em duas funções por tabela: uma para o push, outra para o pull. Nenhum outro lugar do código divide ou multiplica por 100 ou 1000, exceto os formatadores de exibição da 8.5.
+
+**Escrita local**
+1. Gerar UUID v4 no cliente
+2. Gravar no Dexie e a interface já reflete
+3. Enfileirar a operação no `outbox`
+4. Disparar o push de forma otimista, sem bloquear a interface
+
+**Push**
+```
+para cada op do outbox, ordenado por criado_local_em:
+  upsert no Supabase com onConflict = 'id'
+  se sucesso        -> remover op do outbox
+  se erro de rede   -> parar o loop, tentar de novo depois
+  se erro de regra  -> marcar op com erro e exibir ao usuário
+```
+O `upsert` por `id` torna o reenvio idempotente. Reenviar a mesma operação duas vezes nunca duplica registro.
+
+**Pull**
+```
+desde = localStorage['ultimo_sync']  (ISO, default 1970)
+linhas = select * from tabela where atualizado_em > desde
+para cada linha:
+  local = dexie.get(linha.id)
+  se local ausente ou linha.atualizado_em > local.atualizado_em:
+    dexie.put(linha)
+ultimo_sync = max(atualizado_em recebido)
+```
+
+**Gatilhos de sincronização:** ao abrir o app, no evento `online`, após cada escrita local bem sucedida, e no `visibilitychange` quando a aba volta a ficar visível.
+
+**Resolução de conflito**
+- Last-write-wins comparando `atualizado_em`
+- `deletado_em` preenchido sempre vence, independente do timestamp
+- Cadastro de veículo, posto e membro exige conexão. São operações raras e isso elimina uma classe inteira de conflito
+
+**Interface:** registro presente no `outbox` recebe indicador discreto de pendente na linha do histórico. Banner sutil quando offline. O formulário nunca bloqueia por falta de conexão.
+
+### 13.7 PWA
+
+- `vite-plugin-pwa` em modo `autoUpdate`
+- Estratégia de cache: precache de todo o app shell, sem cache de requisição ao Supabase, já que os dados vêm do Dexie
+- Manifest com `display: standalone`, ícones 192 e 512, `theme_color` acompanhando o tema
+- Aviso de nova versão disponível com ação de recarregar
+
+### 13.8 Convenções de código
+
+- **Dinheiro em centavos como inteiro** em todo o JavaScript. Float em real gera erro de arredondamento nos totais. Converter apenas na exibição. No Postgres, `numeric(10,2)`
+- Litros e odômetro também como inteiros na menor unidade (mililitros e quilômetros) pelo mesmo motivo
+- **Preço por litro em milirreais** (milésimos de real) como inteiro. Centavos não representariam `R$ 5,899/L` sem float. A tabela de representação numérica completa está em 4.5, e a conversão acontece só no mapper do sync (13.6) e nos formatadores (8.5)
+- Schemas Zod como fonte única de verdade dos tipos, com os tipos TS derivados via `z.infer`
+- Cálculos de domínio (consumo, custo por km, derivação de preço) isolados em funções puras, sem acesso a Dexie ou React
+
+### 13.9 Estrutura de pastas sugerida
+
+```
+src/
+  app/            rotas e layout
+  features/
+    abastecimento/
+    veiculo/
+    posto/
+    dashboard/
+    ajustes/
+  dominio/        funções puras de cálculo, schemas Zod
+  dados/
+    dexie.ts      definição da base local
+    supabase.ts   client
+    sync/         push, pull, outbox
+  ui/             componentes compartilhados, tokens
+```
+
+### 13.10 Testes
+
+Três camadas, cada uma cobrindo um risco diferente:
+
+**1. Vitest nas funções puras de `dominio/`.** Consumo médio com parciais no meio, derivação de preço, formatação monetária e validação de odômetro são os alvos de maior valor.
+
+**2. Harness SQL sobre PGlite para migrations, policies e triggers.** Em `supabase/tests/`, rodando com `npm run test:sql`. Aplica um stub do que o Supabase fornece (`auth.users`, `auth.uid()`, os roles `anon` e `authenticated`), aplica as migrations na ordem e exercita as regras como usuário de verdade, via `set role` mais o claim da requisição.
+
+Esta camada existe porque, pela 13.1, a RLS é a **única** fronteira de segurança do app. Não há backend, e o que mora só no JavaScript é contornável pelo devtools. Fronteira de segurança sem teste de regressão quebra em silêncio quando alguém mexe numa policy meses depois. O harness cobre pelo menos: as duas portas de entrada da 13.4, o ciclo de vida do convite, quem escreve o quê em cada tabela, os triggers de imutabilidade e coerência, a regra 3.3 do último admin, o soft delete e a idempotência do upsert por `id`. Também verifica a estrutura: RLS habilitada em toda tabela, nenhuma policy de delete, e todo índice com nome na convenção do projeto.
+
+**Limitação, que precisa ficar explícita:** o harness roda sobre PGlite com autenticação stubada, e isso **não é idêntico ao Supabase**. Roles, o comportamento de `auth.uid()` e o formato do nome e do e-mail vindos do `raw_user_meta_data` do Google se comportam diferente no ambiente real. Passar no harness não substitui verificar no projeto de verdade, e nenhuma mudança de policy deve ir para produção só com o verde local.
+
+**3. Playwright em um único fluxo crítico:** registrar offline, voltar a ficar online, confirmar que sincronizou sem duplicar.
+
+Não perseguir cobertura ampla de interface. O retorno está nos cálculos, na fronteira de segurança e no sync.
+
+### 13.11 Custos e limites
+
+| Item | Custo |
+|---|---|
+| Vercel Hobby | Gratuito, uso não comercial |
+| Supabase free | Gratuito |
+| Domínio `*.vercel.app` | Gratuito |
+| Google Cloud (OAuth) | Gratuito |
+
+**Atenção:** projeto Supabase no plano gratuito é pausado após período sem atividade. O uso semanal esperado deste app evita isso, mas vale conhecer o comportamento. Limites de tier gratuito mudam com frequência e devem ser conferidos nos sites oficiais antes do início.
+
+### 13.12 Variáveis de ambiente
+
+```
+VITE_SUPABASE_URL=
+VITE_SUPABASE_ANON_KEY=
+```
+
+Ambas públicas por natureza. Nenhuma chave de service role deve existir no projeto, já que não há backend.
