@@ -20,6 +20,10 @@
     "jsx": "react-jsx",
 
     /* Linting */
+    /* `strict` é o que dá valor ao `| null` das métricas do domínio: sem
+       strictNullChecks, "métrica sem dados devolve null" não obriga a tela a
+       tratar a ausência, e a regra 6.4 volta a depender de disciplina. */
+    "strict": true,
     "noUnusedLocals": true,
     "noUnusedParameters": true,
     "erasableSyntaxOnly": true,
