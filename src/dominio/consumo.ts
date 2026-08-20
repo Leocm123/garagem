@@ -90,17 +90,24 @@ function fechaIntervalo(registro: RegistroDeCalculo): boolean {
  * resultado aproximado. É o tratamento honesto, porque o tanque foi enchido de
  * verdade e aquele combustível foi gasto na distância medida.
  *
- * Um intervalo é descartado, e não aproximado, em dois casos:
+ * Um intervalo é descartado quando **algum abastecimento dele está sem
+ * litros**: a soma sairia menor que o volume real e o consumo alto para cima.
+ * Melhor não ter número do que ter número errado, na mesma linha da 5.3, que
+ * manda o bloco não aparecer em vez de mostrar placeholder. Nesse caso o cheio
+ * que fechou abre o intervalo seguinte normalmente — o problema estava no meio,
+ * não nele.
  *
- * - **Algum abastecimento do intervalo está sem litros.** A soma de litros
- *   ficaria menor que o volume real e o consumo sairia alto para cima. Melhor
- *   não ter número do que ter número errado, na mesma linha da 5.3, que manda
- *   o bloco não aparecer em vez de mostrar placeholder
- * - **A distância não é positiva.** Odômetro regressivo entre dois cheios é
- *   salvável (5.5 item 3) mas não é calculável
+ * Odômetro regressivo é tratado diferente. Um cheio com odômetro **menor ou
+ * igual** ao da âncora não fecha nada e também **não vira a nova âncora**: o
+ * combustível dele continua no intervalo corrente e o próximo cheio ainda mede
+ * contra a âncora antiga. Re-ancorar num valor que a 5.5 já suspeita de erro de
+ * digitação produziria a distância errada no intervalo seguinte, e um único
+ * dígito trocado bastaria para o veículo exibir um consumo absurdo. Se o
+ * odômetro foi de fato reiniciado, o efeito é o intervalo deixar de fechar, que
+ * é a ausência de número que a 5.3 prefere.
  *
- * Descartar é por intervalo, não por veículo: os outros intervalos do mesmo
- * veículo continuam valendo.
+ * Descartar é sempre por intervalo, nunca por veículo: os outros intervalos do
+ * mesmo veículo continuam valendo.
  */
 export function intervalosDeConsumo(
   registros: readonly RegistroDeCalculo[],
@@ -122,10 +129,15 @@ export function intervalosDeConsumo(
     noIntervalo.push(registro)
     if (!fechaIntervalo(registro)) continue
 
+    // Odômetro regressivo ou repetido: não fecha e não re-ancora. Os litros
+    // deste registro seguem no intervalo corrente.
+    if (distanciaEntre(abertura, registro) <= 0) continue
+
     const intervalo = montarIntervalo(abertura, noIntervalo)
     if (intervalo !== null) intervalos.push(intervalo)
 
-    // O cheio que fecha um intervalo abre o seguinte.
+    // O cheio que fecha um intervalo abre o seguinte, mesmo quando o intervalo
+    // foi descartado por falta de litros no meio.
     abertura = registro
     noIntervalo = []
   }
@@ -133,15 +145,26 @@ export function intervalosDeConsumo(
   return intervalos
 }
 
+/**
+ * Distância entre dois registros que têm odômetro. Zero quando algum não tem,
+ * o que faz o chamador tratar o caso como não calculável.
+ */
+function distanciaEntre(
+  abertura: RegistroDeCalculo,
+  fechamento: RegistroDeCalculo,
+): Quilometros {
+  if (abertura.odometro === null || fechamento.odometro === null) return 0
+  return fechamento.odometro - abertura.odometro
+}
+
 function montarIntervalo(
   abertura: RegistroDeCalculo,
   noIntervalo: readonly RegistroDeCalculo[],
 ): IntervaloDeConsumo | null {
   const fechamento = noIntervalo[noIntervalo.length - 1]
-  // Garantido pelo chamador, que só monta intervalo com fechamento válido.
-  if (abertura.odometro === null || fechamento?.odometro == null) return null
-
-  const distancia = fechamento.odometro - abertura.odometro
+  const distancia = distanciaEntre(abertura, fechamento)
+  // Garantido pelo chamador, que só chega aqui com distância positiva.
+  if (abertura.odometro === null || fechamento.odometro === null) return null
   if (distancia <= 0) return null
 
   let litros = 0
