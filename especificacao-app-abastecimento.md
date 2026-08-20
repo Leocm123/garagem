@@ -1,8 +1,10 @@
 # Garagem: App de Controle de Abastecimento
 
-**Versão:** 1.1
+**Versão:** 1.2
 **Data:** 20 de agosto de 2026
 **Status:** Definição fechada, pronta para implementação
+
+> **Alterações da 1.2.** Duas formatações que faltavam na 8.5, e que a 6.4 e a 6.6 já mandavam exibir: custo por km e variação percentual entre meses. Levantadas durante a implementação do domínio, quando os cálculos das regras 5.4 e 6.4 ficaram prontos sem ter como serem escritos na tela.
 
 > **Alterações da 1.1.** Decisões tomadas antes do início da implementação, incorporadas nas seções 4.1 a 4.6, 13.4, 13.5, 13.6 e 13.8: `atualizado_em` em todas as tabelas sincronizadas; criação de usuário exclusivamente via funções `criar_casa` e `aceitar_convite`, sem policy de insert em `usuario`; insert de `posto` liberado a qualquer membro; unicidade de cor de veículo e de apelido de posto tratadas apenas no cliente, sem constraint no banco; unidade inteira de `preco_litro` definida como milirreais; `with check` obrigatório em toda policy de update; schema de `convite` definido; `casa` espelhada no Dexie.
 
@@ -512,6 +514,8 @@ Suportar tema claro e escuro seguindo a preferência do sistema, com alternânci
 - Preço por litro: 3 casas, formato `R$ 5,899/L`
 - Odômetro: separador de milhar, sufixo ` km`
 - Consumo: 1 casa, sufixo ` km/L`
+- Custo por km: 2 casas, formato `R$ 0,84/km`. Menos casas que o preço por litro de propósito: o preço por litro é um valor lido na bomba e conferido no cupom, o custo por km é uma média que muda a cada registro, e a terceira casa dele seria precisão falsa. A unidade interna continua em milirreais por km, para que o arredondamento aconteça só na exibição
+- Variação percentual entre meses: sem casa decimal e com sinal sempre explícito, `+12%` ou `-8%`. Quando o mês anterior não teve gasto, exibir `novo` em vez de percentual, porque variação contra zero não é número. Quando a variação arredondar para zero, exibir `0%` sem sinal: `+0%` e `-0%` parecem defeito
 - Data em listas: `12 ago`. Data em detalhe: `12 de agosto de 2026`
 
 ### 8.6 Regras de interação

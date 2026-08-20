@@ -6,6 +6,7 @@ import {
   type Centavos,
   type MilesimosDeKmPorLitro,
   type Mililitros,
+  type MilirreaisPorKm,
   type MilirreaisPorLitro,
   type Quilometros,
 } from '@/dominio/unidades'
@@ -36,6 +37,8 @@ import {
  * | `formatarPrecoLitro` | milirreais/L (3) | 3 | não |
  * | `formatarOdometro` | km (0) | 0 | não |
  * | `formatarConsumo` | milésimos km/L (3) | 1 | sim, milésimo → décimo |
+ * | `formatarCustoPorKm` | milirreais/km (3) | 2 | sim, milirreal → centavo |
+ * | `formatarVariacaoMensal` | centavos (2) | 0 | sim, na divisão do percentual |
  *
  * Este é o **segundo e último** arredondamento na vida de um número deste
  * domínio. O primeiro aconteceu na derivação ou no cálculo da métrica. Nenhum
@@ -120,6 +123,59 @@ export function formatarOdometro(valor: Quilometros): string {
  */
 export function formatarConsumo(valor: MilesimosDeKmPorLitro): string {
   return `${escreverDecimal(valor, CASAS_DECIMAIS.milesimosDeKmPorLitro, 1)} km/L`
+}
+
+/**
+ * `R$ 0,84/km`. Duas casas (8.5).
+ *
+ * Duas, e não as três de `preco_litro`, porque a natureza do número é outra: o
+ * preço por litro é lido na bomba e conferido no cupom, o custo por km é uma
+ * média que muda a cada registro novo, e a terceira casa dele seria precisão
+ * falsa. A unidade interna segue em milirreais por km (5.4) para que este seja
+ * o único arredondamento.
+ */
+export function formatarCustoPorKm(valor: MilirreaisPorKm): string {
+  const numero = escreverDecimal(valor, CASAS_DECIMAIS.milirreaisPorKm, 2)
+  return numero.startsWith('-')
+    ? `-R$ ${numero.slice(1)}/km`
+    : `R$ ${numero}/km`
+}
+
+/**
+ * A variação contra o mês anterior do cabeçalho do dashboard (6.4), no formato
+ * da 8.5: `+12%`, `-8%`, `0%` ou `novo`.
+ *
+ * Recebe os dois totais em vez de um percentual já calculado porque a regra do
+ * `novo` depende do par: variação contra zero não é número, e é o mês anterior
+ * vazio que decide. Deixar o cálculo do lado de fora seria deixar essa decisão
+ * para cada tela que exibir o número.
+ *
+ * Casos, na ordem em que são resolvidos:
+ *
+ * - mês anterior sem gasto e mês atual com gasto → `novo`
+ * - os dois sem gasto → `0%`. Não houve variação, e chamar de "novo" um mês
+ *   vazio seria mentir. Na prática a 6.4 nem chega aqui, porque o estado vazio
+ *   substitui o bloco inteiro
+ * - variação que arredonda para zero → `0%`, sem sinal, inclusive quando o
+ *   valor exato era negativo. `-0%` parece defeito de software
+ * - o resto → percentual inteiro com sinal explícito
+ *
+ * O arredondamento é o do domínio, meio para longe do zero, aplicado sobre o
+ * percentual inteiro. Nada de casa decimal: a 6.4 pede texto pequeno ao lado
+ * do total, não análise.
+ */
+export function formatarVariacaoMensal(
+  atual: Centavos,
+  anterior: Centavos,
+): string {
+  garantirInteiroSeguro(atual, 'total do mês atual')
+  garantirInteiroSeguro(anterior, 'total do mês anterior')
+
+  if (anterior === 0) return atual === 0 ? '0%' : 'novo'
+
+  const percentual = dividirArredondando((atual - anterior) * 100, anterior)
+  if (percentual === 0) return '0%'
+  return percentual > 0 ? `+${percentual}%` : `${percentual}%`
 }
 
 const MESES = [
