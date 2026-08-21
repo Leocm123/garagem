@@ -15,6 +15,8 @@
  * - `custo.ts` — custo por quilômetro (5.4)
  * - `odometro.ts` — os avisos não bloqueantes de odômetro (5.5)
  * - `data.ts` — o fuso fixo da casa e a data não futura (5.6)
+ * - `evolucao.ts` — a série de seis meses do bloco 6 da 6.4, e o mínimo de
+ *   dois meses com gasto que decide se o bloco aparece
  * - `formato.ts` — a formatação da 8.5
  * - `fixtures/` — a frota de exemplo, para tela e teste
  *
@@ -32,6 +34,7 @@ export * from '@/dominio/custo'
 export * from '@/dominio/data'
 export * from '@/dominio/derivacao'
 export * from '@/dominio/esquemas'
+export * from '@/dominio/evolucao'
 export * from '@/dominio/formato'
 export * from '@/dominio/odometro'
 export * from '@/dominio/registros'
