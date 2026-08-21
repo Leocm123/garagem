@@ -2,24 +2,37 @@ import { Button } from '@/ui/button'
 import { cn } from '@/ui/utils'
 
 /**
- * A tab bar da 6.1: três abas e o botão de ação central em destaque.
+ * A tab bar da 6.1: quatro abas e o botão de ação central em destaque.
  *
  * ```
  * [ Início ]   [ Veículos ]   ( + )   [ Histórico ]   [ Ajustes ]
  * ```
  *
- * Ajustes vive no canto superior do Início, que a 6.1 permite explicitamente, e
- * a tela dela (6.8) é da fase 5. O `(+)` é visualmente elevado e fica no meio,
- * onde o polegar alcança sem reposicionar a mão (8.6).
+ * **Ajustes é aba, não botão de cabeçalho.** A 6.1 deixava a escolha aberta até
+ * a 1.8 e as duas foram exercidas: o canto superior do Início veio primeiro e
+ * falhou por um motivo que só o uso mostra — um rótulo de configuração encostado
+ * no seletor de mês, escondendo a única coisa que a folha fazia, que era
+ * exportar aquele mês. O canto agora é da exportação, e ela vive no Início.
+ *
+ * O `(+)` é visualmente elevado e fica no meio, onde o polegar alcança sem
+ * reposicionar a mão (8.6).
  */
 
-export type Aba = 'inicio' | 'veiculos' | 'historico'
+export type Aba = 'inicio' | 'veiculos' | 'historico' | 'ajustes'
 
 const ABAS: { valor: Aba; rotulo: string }[] = [
   { valor: 'inicio', rotulo: 'Início' },
   { valor: 'veiculos', rotulo: 'Veículos' },
   { valor: 'historico', rotulo: 'Histórico' },
+  { valor: 'ajustes', rotulo: 'Ajustes' },
 ]
+
+/**
+ * As duas de cada lado do `(+)`, na ordem do diagrama da 6.1. O corte é por
+ * índice e não por nome para que a ordem viva só em `ABAS`.
+ */
+const ANTES = ABAS.slice(0, 2)
+const DEPOIS = ABAS.slice(2)
 
 export function TabBar({
   aba,
@@ -32,8 +45,6 @@ export function TabBar({
   aoRegistrar: () => void
   podeRegistrar: boolean
 }) {
-  const [inicio, veiculos, historico] = ABAS
-
   return (
     <nav
       aria-label="Navegação principal"
@@ -41,8 +52,9 @@ export function TabBar({
       // gesto do iPhone, sem o que o último toque cai no sistema.
       className="sticky bottom-0 -mx-6 mt-6 flex items-center justify-around gap-1 border-t bg-background px-4 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]"
     >
-      <Item aba={inicio} atual={aba} aoTrocar={aoTrocar} />
-      <Item aba={veiculos} atual={aba} aoTrocar={aoTrocar} />
+      {ANTES.map((item) => (
+        <Item key={item.valor} aba={item} atual={aba} aoTrocar={aoTrocar} />
+      ))}
 
       <Button
         size="icon-lg"
@@ -54,8 +66,9 @@ export function TabBar({
         +
       </Button>
 
-      <Item aba={historico} atual={aba} aoTrocar={aoTrocar} />
-      <span className="w-14" aria-hidden />
+      {DEPOIS.map((item) => (
+        <Item key={item.valor} aba={item} atual={aba} aoTrocar={aoTrocar} />
+      ))}
     </nav>
   )
 }

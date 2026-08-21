@@ -43,6 +43,24 @@ export function useTodosOsVeiculos(): Veiculo[] | undefined {
   return useLiveQuery(() => base.veiculo.toArray(), [])
 }
 
+/**
+ * Todos os postos, inclusive arquivados, para o gerenciamento da 6.8.
+ *
+ * Separado de `usePostosOrdenados` porque as duas telas querem coisas
+ * diferentes: o seletor da 6.5 quer o que dá para escolher agora, e o
+ * gerenciamento quer o que existe — inclusive o posto arquivado, que precisa
+ * estar visível para poder ser desarquivado.
+ *
+ * A ordem é alfabética e não por uso: aqui a pergunta é "onde está o posto
+ * chamado X", e para isso frequência de uso só faz a lista dançar.
+ */
+export function useTodosOsPostos(): Posto[] | undefined {
+  return useLiveQuery(async () => {
+    const postos = await base.posto.toArray()
+    return postos.sort((a, b) => a.apelido.localeCompare(b.apelido, 'pt-BR'))
+  }, [])
+}
+
 export function useUsuariosAtivos(): Usuario[] | undefined {
   return useLiveQuery(async () => {
     const usuarios = await base.usuario.toArray()

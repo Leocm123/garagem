@@ -34,6 +34,13 @@ import {
   entradaDoRegistro,
   valoresIniciais,
 } from '@/features/abastecimento/valores-iniciais'
+import { FormularioDePosto } from '@/features/posto/gerenciamento'
+
+/**
+ * Valor sentinela da opção "Outro" no seletor de posto. Não é um `id`, e por
+ * isso não colide com nenhum: `posto_id` é uuid.
+ */
+const OUTRO = 'outro'
 
 /**
  * O formulário de novo abastecimento (6.5).
@@ -113,6 +120,10 @@ export function FormularioDeAbastecimento({
   const [detalhes, setDetalhes] = useState(emEdicao !== undefined)
   const [avisoAceito, setAvisoAceito] = useState(false)
   const [salvando, setSalvando] = useState(false)
+  // A opção "Outro" da 5.9, que é o único caminho de criação de posto que um
+  // membro tem (3.2). Sem ela o seletor de posto é interface morta em casa
+  // nova, e foi o que aconteceu até a 1.8.
+  const [criandoPosto, setCriandoPosto] = useState(false)
   const [erro, setErro] = useState<string | null>(null)
 
   if (entrada === null) {
@@ -311,8 +322,15 @@ export function FormularioDeAbastecimento({
             <Label htmlFor="posto">Posto</Label>
             <select
               id="posto"
-              value={entrada.posto_id ?? ''}
-              onChange={(evento) => alterar({ posto_id: evento.target.value || null })}
+              value={criandoPosto ? OUTRO : entrada.posto_id ?? ''}
+              onChange={(evento) => {
+                if (evento.target.value === OUTRO) {
+                  setCriandoPosto(true)
+                  return
+                }
+                setCriandoPosto(false)
+                alterar({ posto_id: evento.target.value || null })
+              }}
               className="h-11 rounded-lg border border-input bg-transparent px-2.5 text-sm"
             >
               <option value="">Sem posto</option>
@@ -321,7 +339,18 @@ export function FormularioDeAbastecimento({
                   {posto.favorito ? `★ ${posto.apelido}` : posto.apelido}
                 </option>
               ))}
+              {/* 5.9 e 3.2: qualquer membro cria posto novo daqui. */}
+              <option value={OUTRO}>Outro…</option>
             </select>
+
+            {criandoPosto && (
+              <FormularioDePosto
+                casaId={contexto.casa_id}
+                postos={postos}
+                aoTerminar={() => setCriandoPosto(false)}
+                aoCriado={(posto) => alterar({ posto_id: posto.id })}
+              />
+            )}
           </div>
 
           {/* 5.2: o campo só existe para veículo com dois ou mais combustíveis. */}

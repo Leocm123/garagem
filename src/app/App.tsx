@@ -7,12 +7,12 @@ import {
   useCasa,
   useIdsPendentes,
   usePostosOrdenados,
+  useTodosOsPostos,
   useTodosOsVeiculos,
   useUltimoVeiculoDoUsuario,
   useUsuariosAtivos,
   useVeiculosAtivos,
 } from '@/dados/consultas'
-import { limparFrotaDeExemplo, semearFrotaDeExemplo } from '@/dados/semear-dev'
 import { sincronizar } from '@/dados/sync'
 import { useSessao } from '@/app/contexto-de-sessao'
 import { AvisoDeVersaoNova, BannerDeConexao } from '@/app/estado-da-conexao'
@@ -21,6 +21,7 @@ import { TabBar, type Aba } from '@/app/navegacao'
 import { DetalheDeAbastecimento } from '@/features/abastecimento/detalhe'
 import { FormularioDeAbastecimento } from '@/features/abastecimento/formulario'
 import { Historico } from '@/features/abastecimento/historico'
+import { Ajustes } from '@/features/ajustes/ajustes'
 import { Exportacao } from '@/features/ajustes/exportacao'
 import { Inicio } from '@/features/dashboard/inicio'
 import { FormularioDeVeiculo } from '@/features/veiculo/formulario'
@@ -38,10 +39,10 @@ import { Label } from '@/ui/label'
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/ui/sheet'
 
 /**
- * A casca do app: login (6.2), onboarding (6.3), as três abas da 6.1 e as folhas
- * de formulário e detalhe.
+ * A casca do app: login (6.2), onboarding (6.3), as quatro abas da 6.1 e as
+ * folhas de formulário e detalhe.
  *
- * Navegação por estado, sem router. São três abas e duas telas de detalhe, e a
+ * Navegação por estado, sem router. São quatro abas e duas telas de detalhe, e a
  * 13.2 escolheu SPA estática sem SSR: um router traria rota, história e
  * carregamento assíncrono para resolver um problema que não existe aqui. Quando
  * a exportação (seção 9) pedir link compartilhável, o custo de trocar é baixo.
@@ -190,7 +191,13 @@ type Folha =
 function Aplicacao({ usuario }: { usuario: Usuario }) {
   const veiculosAtivos = useVeiculosAtivos()
   const veiculos = useTodosOsVeiculos()
+  // Só os ativos, na ordem da 5.9: é a lista do seletor do formulário, e posto
+  // arquivado não deve ser escolhível de novo.
   const postos = usePostosOrdenados()
+  // O gerenciamento da 6.8 precisa dos arquivados, que o seletor da 6.5 não
+  // mostra: sem eles não haveria como desarquivar. E as telas que só rotulam
+  // registro antigo também usam esta lista, pela 4.4.
+  const todosOsPostos = useTodosOsPostos()
   const usuarios = useUsuariosAtivos()
   const abastecimentos = useAbastecimentosAtivos()
   const casa = useCasa()
@@ -331,16 +338,26 @@ function Aplicacao({ usuario }: { usuario: Usuario }) {
               }}
             />
           )
-        ) : (
+        ) : aba === 'historico' ? (
           <Historico
             key={filtroDeVeiculo ?? 'tudo'}
             abastecimentos={abastecimentos}
             veiculos={veiculos}
-            postos={postos ?? []}
+            // Todos, inclusive arquivados: quem rotula registro antigo precisa
+            // do posto que existia então. Mesma lógica da 5.8 para veículo — o
+            // que sai do seletor não sai do histórico (4.4).
+            postos={todosOsPostos ?? []}
             usuarios={usuarios ?? []}
             pendentes={pendentes}
             filtroInicial={filtroDeVeiculo === null ? undefined : { veiculoId: filtroDeVeiculo }}
             aoAbrirRegistro={(id) => setFolha({ tipo: 'detalhe-abastecimento', id })}
+          />
+        ) : (
+          <Ajustes
+            usuario={usuario}
+            casa={casa}
+            usuarios={usuarios ?? []}
+            postos={todosOsPostos ?? []}
           />
         )}
       </div>
@@ -391,7 +408,7 @@ function Aplicacao({ usuario }: { usuario: Usuario }) {
               <DetalheDeAbastecimento
                 registro={registroDaFolha}
                 veiculo={veiculos?.find((item) => item.id === registroDaFolha.veiculo_id)}
-                posto={postos?.find((item) => item.id === registroDaFolha.posto_id)}
+                posto={todosOsPostos?.find((item) => item.id === registroDaFolha.posto_id)}
                 usuarios={usuarios ?? []}
                 usuario={{ id: usuario.id, papel: usuario.papel }}
                 contexto={contexto}
@@ -404,34 +421,16 @@ function Aplicacao({ usuario }: { usuario: Usuario }) {
             )}
 
             {folha.tipo === 'ajustes' && (
-              <div className="flex flex-col gap-6">
-                <Exportacao
-                  mes={mes}
-                  casa={casa}
-                  abastecimentos={abastecimentos ?? []}
-                  veiculos={veiculos ?? []}
-                  usuarios={usuarios ?? []}
-                  postos={postos ?? []}
-                />
-                <div className="flex flex-col gap-2 border-t pt-4">
-                  <p className="text-xs text-muted-foreground">
-                    Entrou como {usuario.nome} ({usuario.email}).
-                  </p>
-                  {import.meta.env.DEV && (
-                    <div className="flex gap-2">
-                      <Button variant="outline" size="sm" onClick={() => void semearFrotaDeExemplo()}>
-                        Semear frota de exemplo
-                      </Button>
-                      <Button variant="ghost" size="sm" onClick={() => void limparFrotaDeExemplo()}>
-                        Limpar
-                      </Button>
-                    </div>
-                  )}
-                  <Button variant="ghost" size="lg" className="h-11" onClick={() => void sair()}>
-                    Sair
-                  </Button>
-                </div>
-              </div>
+              <Exportacao
+                mes={mes}
+                casa={casa}
+                abastecimentos={abastecimentos ?? []}
+                veiculos={veiculos ?? []}
+                usuarios={usuarios ?? []}
+                // Todos: a tabela do PDF (9.2) rotula registro antigo, e posto
+                // arquivado não pode virar célula vazia (4.4).
+                postos={todosOsPostos ?? []}
+              />
             )}
 
             {(folha.tipo === 'novo-veiculo' || folha.tipo === 'editar-veiculo') && (
