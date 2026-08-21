@@ -13,6 +13,7 @@ import {
   esquemaCorVeiculo,
   esquemaTipoVeiculo,
   type Combustivel,
+  type CorVeiculo,
 } from '@/dominio/esquemas/enums'
 
 /** Piso de `veiculo.ano` (4.3). O mesmo do `check` do banco. */
@@ -131,6 +132,50 @@ export type EntradaDeVeiculo = z.infer<typeof esquemaEntradaDeVeiculo>
 /** Veículo arquivado sai do seletor e da lista principal (4.3, 5.8). */
 export function veiculoEstaAtivo(veiculo: Veiculo): boolean {
   return veiculo.arquivado_em === null
+}
+
+/** Quantas cores a paleta fechada da 8.2 tem. */
+export const TOTAL_DE_CORES = esquemaCorVeiculo.options.length
+
+/**
+ * O veículo ativo que já usa esta cor, ou `null` quando ela está livre.
+ *
+ * A regra da 4.3 é que a cor seja única entre os ativos, e ela **tem exceção**:
+ * quando as oito cores estão em uso, repetir é permitido. Por isso não existe
+ * constraint no banco — ela bloquearia o nono veículo — e por isso a resposta
+ * aqui é um aviso, não um erro.
+ *
+ * Devolve o veículo, e não um booleano, porque o aviso da tela precisa dizer com
+ * quem a cor está: "Essa cor já é do Civic do pai" resolve, "cor repetida" não.
+ */
+export function veiculoComAMesmaCor(
+  cor: CorVeiculo,
+  veiculos: readonly Veiculo[],
+  ignorarId?: string,
+): Veiculo | null {
+  const ativos = veiculos.filter(
+    (veiculo) => veiculoEstaAtivo(veiculo) && veiculo.id !== ignorarId,
+  )
+
+  // Paleta esgotada: a regra deixa de valer e o aviso só atrapalharia.
+  if (new Set(ativos.map((veiculo) => veiculo.cor)).size >= TOTAL_DE_CORES) {
+    return null
+  }
+
+  return ativos.find((veiculo) => veiculo.cor === cor) ?? null
+}
+
+/** As cores que nenhum veículo ativo está usando, na ordem da paleta (8.2). */
+export function coresLivres(
+  veiculos: readonly Veiculo[],
+  ignorarId?: string,
+): CorVeiculo[] {
+  const usadas = new Set(
+    veiculos
+      .filter((veiculo) => veiculoEstaAtivo(veiculo) && veiculo.id !== ignorarId)
+      .map((veiculo) => veiculo.cor),
+  )
+  return esquemaCorVeiculo.options.filter((cor) => !usadas.has(cor))
 }
 
 /**

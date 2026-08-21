@@ -56,6 +56,24 @@ const SEPARADOR_DECIMAL = ','
  * `casasExibidas` é quantas a 8.5 pede. Quando a segunda é menor, a diferença
  * é arredondada; quando é maior, o número é escalado sem inventar precisão.
  */
+/**
+ * Escreve um inteiro da menor unidade como decimal pt-BR, sem símbolo nem
+ * sufixo.
+ *
+ * É a primitiva dos formatadores abaixo e também das máscaras de campo
+ * numérico do formulário (6.5), que precisam mostrar o valor digitado com a
+ * vírgula no lugar certo sem que o número deixe de ser inteiro por um instante.
+ * Exportada por isso: a alternativa seria a interface reimplementar a mesma
+ * regra de vírgula e milhar, e as duas divergirem.
+ */
+export function formatarDecimalPtBr(
+  valor: number,
+  casasDaUnidade: number,
+  casasExibidas: number,
+): string {
+  return escreverDecimal(valor, casasDaUnidade, casasExibidas)
+}
+
 function escreverDecimal(
   valor: number,
   casasDaUnidade: number,

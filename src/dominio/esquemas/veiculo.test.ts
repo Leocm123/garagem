@@ -1,11 +1,14 @@
 import { describe, expect, it } from 'vitest'
 
 import { anoEmSaoPaulo } from '@/dominio/data'
+import { esquemaCorVeiculo } from '@/dominio/esquemas/enums'
 import {
   anoMaximoDeVeiculo,
+  coresLivres,
   esquemaEntradaDeVeiculo,
   esquemaVeiculo,
   precisaEscolherCombustivel,
+  veiculoComAMesmaCor,
   veiculoEstaAtivo,
 } from '@/dominio/esquemas/veiculo'
 
@@ -187,5 +190,52 @@ describe('predicados de veículo', () => {
 
     expect(precisaEscolherCombustivel(flex)).toBe(true)
     expect(precisaEscolherCombustivel(diesel)).toBe(false)
+  })
+})
+
+describe('cor única entre os ativos (4.3)', () => {
+  const civic = esquemaVeiculo.parse(ENTIDADE_VALIDA)
+  const outro = (id: string, cor: string, arquivado: string | null = null) =>
+    esquemaVeiculo.parse({ ...ENTIDADE_VALIDA, id, cor, arquivado_em: arquivado })
+
+  it('aponta o veículo que já usa a cor, para o aviso poder citá-lo', () => {
+    const conflito = veiculoComAMesmaCor('azul', [civic])
+    expect(conflito?.apelido).toBe('Civic do pai')
+  })
+
+  it('não vê conflito em cor livre nem em veículo arquivado', () => {
+    expect(veiculoComAMesmaCor('verde', [civic])).toBeNull()
+    expect(
+      veiculoComAMesmaCor('roxo', [
+        outro('20000000-0000-4000-8000-000000000002', 'roxo', '2026-08-01T12:00:00.000Z'),
+      ]),
+    ).toBeNull()
+  })
+
+  it('ignora o próprio veículo em edição', () => {
+    expect(veiculoComAMesmaCor('azul', [civic], civic.id)).toBeNull()
+  })
+
+  it('para de avisar quando as oito cores estão em uso, que é a exceção da 4.3', () => {
+    const frota = esquemaCorVeiculo.options.map((cor, indice) =>
+      outro(`20000000-0000-4000-8000-00000000000${indice}`, cor),
+    )
+
+    // Com a paleta esgotada a regra deixa de valer, e é por isso que ela não é
+    // constraint no banco: bloquearia o nono veículo.
+    expect(veiculoComAMesmaCor('azul', frota)).toBeNull()
+    expect(coresLivres(frota)).toEqual([])
+  })
+
+  it('lista as cores livres na ordem da paleta (8.2)', () => {
+    expect(coresLivres([civic])).toEqual([
+      'verde',
+      'ambar',
+      'vermelho',
+      'roxo',
+      'ciano',
+      'rosa',
+      'ardosia',
+    ])
   })
 })
