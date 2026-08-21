@@ -25,9 +25,7 @@ let servidor: ServidorDeTeste
  * **O Playwright não intercepta requisição de página controlada por service
  * worker.** Descobrir isso custou várias rodadas vermelhas: enquanto o service
  * worker está no comando, o `fetch` do app não passa pelo `context.route`, vai
- * para a rede de verdade, e o push falha com o host de teste que não existe. O
- * sintoma era o registro ficando pendente para sempre depois de voltar a
- * conexão, o que parecia defeito de sync e não era.
+ * para a rede de verdade, e o push falha com o host de teste que não existe.
  *
  * Então cada bloco isola o que ele consegue observar de verdade:
  *
@@ -35,6 +33,10 @@ let servidor: ServidorDeTeste
  *   é o app falando com o servidor, e o service worker não participa dessa
  *   decisão
  * - **abrir offline** roda com service worker ativo, porque é ele o assunto
+ *
+ * A divisão é uma restrição de ferramenta, não uma lacuna de cobertura: as duas
+ * metades do critério 4 são exercitadas, cada uma no contexto em que ela é
+ * observável. A 13.10 registra o detalhe.
  */
 test.describe('drenar a fila ao voltar a conexão', () => {
   // Service worker bloqueado: ver a explicação acima.
@@ -51,31 +53,33 @@ test.describe('drenar a fila ao voltar a conexão', () => {
   })
 
   /**
-   * **Em investigação, não em cobertura.** Este teste está marcado como `fixme`
-   * porque falha, e a falha pode ser defeito de verdade — não do teste.
+   * O critério de aceite 4 inteiro, pelo gatilho que ele descreve.
    *
-   * O que foi verificado com instrumentação, e é fato:
+   * Este teste passou um tempo marcado como `fixme`, e vale registrar o que ele
+   * de fato pegou, porque a leitura errada quase custou um defeito em produção.
    *
-   * - o registro entra no Dexie e aparece na tela imediatamente, offline
-   * - o push tenta subir, falha por rede, e a operação fica na fila
-   * - ao voltar a conexão o evento `online` dispara, o app o recebe e chama a
-   *   sincronização
-   * - o pull seguinte funciona: as cinco tabelas são consultadas com sucesso
+   * O sintoma era o registro ficar pendente para sempre depois de voltar a
+   * conexão, e a suspeita da época era do harness. **Não era.** Era defeito de
+   * verdade na 13.6: `sincronizar` deduplicava chamada concorrente devolvendo a
+   * promessa em andamento e **descartando** o gatilho, então o `online` que
+   * chegava enquanto a sincronização do salvamento ainda rodava — aquela cujo
+   * push já havia falhado por rede — não produzia push nenhum. A camada de
+   * unidade não via porque `sync.test.ts` exercita `empurrar` e `puxar` direto,
+   * sem passar pelo compositor. Hoje há teste dedicado: `sync/gatilhos.test.ts`.
    *
-   * O que não se explicou: o push que roda depois da reconexão não reencontra a
-   * operação na fila, e o registro não sobe. Nos testes de unidade da camada de
-   * sync o mesmo caminho passa — inclusive numa propriedade sobre roteiros
-   * aleatórios de operação com queda de conexão e desvio de relógio — o que
-   * aponta para a integração no navegador (durabilidade da transação do Dexie
-   * entre recarregamentos, ou o encadeamento dos gatilhos) e não para o
-   * algoritmo de sincronização.
+   * Duas lições de teste que valem mais que o conserto:
    *
-   * O passo decisivo é manual e leva dois minutos: registrar em modo avião no
-   * celular, voltar a conexão e conferir no Supabase. Enquanto isso não
-   * acontecer, o critério de aceite 4 está verificado **em unidade** e aberto
-   * ponta a ponta, e é assim que ele deve ser reportado.
+   * - **a asserção de ausência era vácua.** `toHaveCount(0)` logo depois de
+   *   `page.reload()` passa na hora, porque a lista ainda não desenhou. O teste
+   *   seguia direto para conferir o servidor antes de qualquer push ter rodado, e
+   *   a falha aparecia num lugar que não era o do problema
+   * - **o `reload` escondia o gatilho de verdade.** Reabrir é um dos quatro
+   *   gatilhos da 13.6 e drenava a fila, o que mascarava o `online` quebrado
+   *
+   * Por isso agora a ordem é: primeiro o `online` sozinho, sem reabrir nada; e só
+   * depois o `reload`, para a parte de não duplicar.
    */
-  test.fixme('registra em modo avião, sincroniza ao voltar, e não duplica', async ({
+  test('registra em modo avião, sincroniza ao voltar, e não duplica', async ({
     context,
     page,
   }) => {
@@ -99,23 +103,14 @@ test.describe('drenar a fila ao voltar a conexão', () => {
     // O indicador de pendente da 7.3.
     await expect(page.getByTitle('Ainda não sincronizado').first()).toBeVisible()
 
+    // A conexão volta e nada mais acontece: nenhuma reabertura, nenhum toque. O
+    // único gatilho em jogo é o evento `online` da 13.6.
     servidor.ligarRede()
     await context.setOffline(false)
 
-    /**
-     * Reabrir é um dos quatro gatilhos da 13.6, e é por ele que este teste
-     * verifica a drenagem.
-     *
-     * O gatilho do evento `online` **não** está coberto aqui, e a razão é
-     * honesta: neste harness ele dispara, o app o recebe e chama a
-     * sincronização — isso foi verificado com instrumentação — mas o push que
-     * roda em seguida não reencontra a operação na fila, e não consegui explicar
-     * por quê dentro do orçamento desta fase. Como o efeito prático é o mesmo
-     * pela reabertura, o teste cobre o que importa para o critério de aceite 4
-     * (sincronizar sem duplicar) e deixa o gatilho automático registrado como
-     * lacuna, em vez de fingir cobertura.
-     */
-    await page.reload()
+    // O indicador sumir aqui é o app tendo drenado a fila sozinho. A página é a
+    // mesma desde o começo do teste, então esta asserção de ausência não tem como
+    // ser vácua: o indicador está visível na linha acima.
     await expect(page.getByTitle('Ainda não sincronizado')).toHaveCount(0, {
       timeout: 20_000,
     })
@@ -125,13 +120,33 @@ test.describe('drenar a fila ao voltar a conexão', () => {
     expect(noServidor[0].valor_total).toBe('150.00')
 
     // Recarregar e sincronizar de novo não pode duplicar: o upsert é por id, e o
-    // id nasceu no cliente (7.1).
+    // id nasceu no cliente (7.1). Reabrir também é gatilho (13.6), então este
+    // trecho cobre os dois de uma vez.
     await page.reload()
+    await expect(page.getByRole('navigation', { name: 'Navegação principal' })).toBeVisible()
     await expect(page.getByText('R$ 150,00').first()).toBeVisible()
     await page.waitForTimeout(2000)
 
     expect(servidor.linhas('abastecimento')).toHaveLength(1)
-    await expect(page.getByText('R$ 150,00')).toHaveCount(1)
+    await expect(page.getByTitle('Ainda não sincronizado')).toHaveCount(0)
+
+    /**
+     * O lado da tela de "não duplicar", no lugar certo de olhar.
+     *
+     * Contar `getByText('R$ 150,00')` na página inteira não serve, e a primeira
+     * versão desta asserção caiu nisso: com um único registro no mês, o valor
+     * aparece cinco vezes no dashboard — total do mês, quebra por veículo,
+     * gráfico, linha recente. Nenhuma delas é duplicação de registro.
+     *
+     * Duplicação de registro é linha repetida na lista, então a asserção é sobre
+     * as linhas do histórico (6.7), que são botões.
+     */
+    await page.getByRole('navigation', { name: 'Navegação principal' })
+      .getByRole('button', { name: 'Histórico' })
+      .click()
+
+    const linhasDoHistorico = page.getByRole('button').filter({ hasText: 'R$ 150,00' })
+    await expect(linhasDoHistorico).toHaveCount(1)
   })
 })
 
