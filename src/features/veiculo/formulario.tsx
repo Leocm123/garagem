@@ -1,6 +1,6 @@
 import { useState } from 'react'
 
-import { supabase } from '@/dados/supabase'
+import { cliente } from '@/dados/cliente'
 import { sincronizar } from '@/dados/sync'
 import {
   anoMaximoDeVeiculo,
@@ -105,6 +105,7 @@ export function FormularioDeVeiculo({
     try {
       // Escrita direta, sem outbox: a 7.4 exige conexão para veículo. `casa_id`
       // não vai no update — é imutável, e mandar de novo só pediria recusa.
+      const supabase = await cliente()
       const { error } =
         emEdicao === undefined
           ? await supabase.from('veiculo').insert({ ...candidato.data, casa_id: casaId })

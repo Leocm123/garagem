@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 
-import { supabase } from '@/dados/supabase'
+import { cliente } from '@/dados/cliente'
 import { sincronizar } from '@/dados/sync'
 import {
   consumoMedio,
@@ -155,6 +155,7 @@ export function DetalheDeVeiculo({
     setMexendo(true)
     setErro(null)
     try {
+      const supabase = await cliente()
       const { error } = await supabase
         .from('veiculo')
         .update({ arquivado_em: ativo ? new Date().toISOString() : null })

@@ -4,6 +4,7 @@ import { criarCasa, entrarComGoogle, sair } from '@/dados/auth'
 import {
   useAbastecimentosAtivos,
   useAbastecimentosDoVeiculo,
+  useCasa,
   useIdsPendentes,
   usePostosOrdenados,
   useTodosOsVeiculos,
@@ -14,11 +15,13 @@ import {
 import { limparFrotaDeExemplo, semearFrotaDeExemplo } from '@/dados/semear-dev'
 import { sincronizar } from '@/dados/sync'
 import { useSessao } from '@/app/contexto-de-sessao'
+import { AvisoDeVersaoNova, BannerDeConexao } from '@/app/estado-da-conexao'
 import { ProvedorDeSessao } from '@/app/sessao'
 import { TabBar, type Aba } from '@/app/navegacao'
 import { DetalheDeAbastecimento } from '@/features/abastecimento/detalhe'
 import { FormularioDeAbastecimento } from '@/features/abastecimento/formulario'
 import { Historico } from '@/features/abastecimento/historico'
+import { Exportacao } from '@/features/ajustes/exportacao'
 import { Inicio } from '@/features/dashboard/inicio'
 import { FormularioDeVeiculo } from '@/features/veiculo/formulario'
 import { DetalheDeVeiculo, ListaDeVeiculos } from '@/features/veiculo/veiculos'
@@ -182,6 +185,7 @@ type Folha =
   | { tipo: 'editar-abastecimento'; id: string }
   | { tipo: 'novo-veiculo' }
   | { tipo: 'editar-veiculo'; id: string }
+  | { tipo: 'ajustes' }
 
 function Aplicacao({ usuario }: { usuario: Usuario }) {
   const veiculosAtivos = useVeiculosAtivos()
@@ -189,6 +193,7 @@ function Aplicacao({ usuario }: { usuario: Usuario }) {
   const postos = usePostosOrdenados()
   const usuarios = useUsuariosAtivos()
   const abastecimentos = useAbastecimentosAtivos()
+  const casa = useCasa()
   const pendentes = useIdsPendentes()
   const ultimoVeiculoId = useUltimoVeiculoDoUsuario(usuario.id)
 
@@ -276,26 +281,17 @@ function Aplicacao({ usuario }: { usuario: Usuario }) {
         <h1 className="text-xl font-semibold tracking-tight">Garagem</h1>
         <div className="flex items-center gap-1">
           {/* Ajustes vive no canto do Início, que a 6.1 permite. A tela é da fase 5. */}
-          {import.meta.env.DEV && (
-            <>
-              <Button
-                variant="ghost"
-                size="xs"
-                onClick={() => void semearFrotaDeExemplo()}
-                title="Só em desenvolvimento"
-              >
-                Semear
-              </Button>
-              <Button variant="ghost" size="xs" onClick={() => void limparFrotaDeExemplo()}>
-                Limpar
-              </Button>
-            </>
-          )}
-          <Button variant="ghost" size="xs" onClick={() => void sair()}>
-            Sair
+          {/* 6.1 permite Ajustes no canto do Início em vez de na tab bar. */}
+          <Button variant="ghost" size="xs" onClick={() => setFolha({ tipo: 'ajustes' })}>
+            Ajustes
           </Button>
         </div>
       </header>
+
+      <div className="mt-3 flex flex-col gap-2">
+        <AvisoDeVersaoNova />
+        <BannerDeConexao />
+      </div>
 
       <div className="mt-4 flex-1">
         {abastecimentos === undefined || veiculos === undefined ? (
@@ -406,6 +402,37 @@ function Aplicacao({ usuario }: { usuario: Usuario }) {
               />
             )}
 
+            {folha.tipo === 'ajustes' && (
+              <div className="flex flex-col gap-6">
+                <Exportacao
+                  mes={mes}
+                  casa={casa}
+                  abastecimentos={abastecimentos ?? []}
+                  veiculos={veiculos ?? []}
+                  usuarios={usuarios ?? []}
+                  postos={postos ?? []}
+                />
+                <div className="flex flex-col gap-2 border-t pt-4">
+                  <p className="text-xs text-muted-foreground">
+                    Entrou como {usuario.nome} ({usuario.email}).
+                  </p>
+                  {import.meta.env.DEV && (
+                    <div className="flex gap-2">
+                      <Button variant="outline" size="sm" onClick={() => void semearFrotaDeExemplo()}>
+                        Semear frota de exemplo
+                      </Button>
+                      <Button variant="ghost" size="sm" onClick={() => void limparFrotaDeExemplo()}>
+                        Limpar
+                      </Button>
+                    </div>
+                  )}
+                  <Button variant="ghost" size="lg" className="h-11" onClick={() => void sair()}>
+                    Sair
+                  </Button>
+                </div>
+              </div>
+            )}
+
             {(folha.tipo === 'novo-veiculo' || folha.tipo === 'editar-veiculo') && (
               <FormularioDeVeiculo
                 casaId={usuario.casa_id}
@@ -434,6 +461,8 @@ function tituloDaFolha(folha: Folha): string {
       return 'Novo veículo'
     case 'editar-veiculo':
       return 'Editar veículo'
+    case 'ajustes':
+      return 'Ajustes'
     case 'nenhuma':
       return ''
   }

@@ -19,5 +19,7 @@ export default defineConfig({
   test: {
     environment: 'node',
     include: ['src/**/*.test.ts'],
+    // Os `.spec.ts` de `testes-e2e/` são do Playwright, camada 3 da 13.10.
+    exclude: ['testes-e2e/**', 'node_modules/**'],
   },
 })

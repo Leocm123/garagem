@@ -1,4 +1,4 @@
-import { supabase } from '@/dados/supabase'
+import { cliente } from '@/dados/cliente'
 import {
   criarAbastecimento,
   editarAbastecimento,
@@ -10,8 +10,8 @@ import { puxar, type ResultadoDoPull } from '@/dados/sync/pull'
 import type { Abastecimento, EntradaDeAbastecimento } from '@/dominio'
 
 /**
- * A camada de sincronização (13.6), e a única parte do projeto que conhece o
- * client do Supabase além do fluxo de autenticação.
+ * A camada de sincronização (13.6), e uma das duas partes do projeto que falam
+ * com o Supabase — a outra é a autenticação.
  *
  * `push.ts` e `pull.ts` recebem o client por parâmetro em vez de importá-lo. Não
  * é cerimônia de teste: é o que permite exercitar o sync inteiro contra um
@@ -42,6 +42,7 @@ export function sincronizar(): Promise<ResultadoDaSincronizacao> {
 
   emAndamento = (async () => {
     try {
+      const supabase = await cliente()
       const push = await empurrar(supabase)
       const pull = await puxar(supabase)
       return { push, pull }
@@ -55,29 +56,48 @@ export function sincronizar(): Promise<ResultadoDaSincronizacao> {
 
 /** Dispara sem bloquear quem chamou, engolindo falha: o próximo gatilho tenta de novo. */
 function sincronizarOtimista(): void {
+  if (!ativo) return
   void sincronizar().catch(() => {})
 }
 
 /**
- * Registra os quatro gatilhos da 13.6 e devolve como desligá-los.
+ * Os gatilhos ficam pendurados no `window` uma vez só, na carga do módulo, e o
+ * que liga e desliga é esta chave.
  *
- * `visibilitychange` está na lista porque em celular o app raramente é fechado:
- * ele é escondido. Voltar para a aba é o momento mais provável de haver dado
- * novo de outra pessoa da casa.
+ * A primeira versão adicionava e removia os `addEventListener` no efeito do
+ * provedor de sessão, e o teste ponta a ponta pegou o problema: qualquer
+ * remontagem ou troca de identidade entre o desligar e o religar deixava o app
+ * sem ouvinte de `online`, e o registro feito offline ficava pendente para
+ * sempre — sem erro, sem sintoma, até alguém reabrir o app.
+ *
+ * Gatilho de sincronização não é estado de interface e não deveria depender do
+ * ciclo de vida de um componente. O que depende da sessão é **sincronizar ou
+ * não**, e isso é a chave.
+ */
+let ativo = false
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('online', sincronizarOtimista)
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') sincronizarOtimista()
+  })
+}
+
+/**
+ * Liga a sincronização e devolve como desligá-la.
+ *
+ * Os quatro gatilhos da 13.6: abrir o app (esta chamada), o evento `online`, o
+ * `visibilitychange` e cada escrita local bem sucedida. `visibilitychange` está
+ * na lista porque em celular o app raramente é fechado: ele é escondido, e
+ * voltar para a aba é o momento mais provável de haver dado novo de outra
+ * pessoa da casa.
  */
 export function iniciarSincronizacao(): () => void {
+  ativo = true
   sincronizarOtimista()
 
-  const aoVoltarAVisao = () => {
-    if (document.visibilityState === 'visible') sincronizarOtimista()
-  }
-
-  window.addEventListener('online', sincronizarOtimista)
-  document.addEventListener('visibilitychange', aoVoltarAVisao)
-
   return () => {
-    window.removeEventListener('online', sincronizarOtimista)
-    document.removeEventListener('visibilitychange', aoVoltarAVisao)
+    ativo = false
   }
 }
 

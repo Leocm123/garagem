@@ -41,7 +41,7 @@ type Props = {
   veiculos: readonly Veiculo[]
   postos: readonly Posto[]
   usuarios: readonly Usuario[]
-  pendentes: Set<string> | undefined
+  pendentes: Set<string>
   /** Pré-filtro, para o "histórico filtrado desse veículo" da 6.6. */
   filtroInicial?: Partial<Filtros>
   aoAbrirRegistro: (id: string) => void
@@ -207,7 +207,7 @@ export function Historico({
                     <span className="text-muted-foreground"> · {posto.apelido}</span>
                   )}
                 </span>
-                {pendentes?.has(linha.id) === true && (
+                {pendentes.has(linha.id) && (
                   <span className="text-xs text-muted-foreground" title="Ainda não sincronizado">
                     ☁
                   </span>

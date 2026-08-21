@@ -44,7 +44,7 @@ type Props = {
   abastecimentos: readonly Abastecimento[]
   veiculos: readonly Veiculo[]
   usuarios: readonly Usuario[]
-  pendentes: Set<string> | undefined
+  pendentes: Set<string>
   aoRegistrar: () => void
   aoAbrirHistorico: () => void
   aoAbrirRegistro: (id: string) => void
@@ -165,7 +165,7 @@ export function Inicio({
                       <span className="text-xs text-muted-foreground tabular-nums">
                         {formatarDataCurta(linha.data)}
                       </span>
-                      {pendentes?.has(linha.id) === true && (
+                      {pendentes.has(linha.id) && (
                         <span
                           className="text-xs text-muted-foreground"
                           title="Ainda não sincronizado"

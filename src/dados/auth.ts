@@ -1,8 +1,8 @@
 import type { Session } from '@supabase/supabase-js'
 
+import { cliente } from '@/dados/cliente'
 import { limparBaseLocal, TABELAS_ESPELHADAS } from '@/dados/dexie'
 import { esquecerSync } from '@/dados/sync/marcador'
-import { supabase } from '@/dados/supabase'
 
 /**
  * Autenticação (6.2) e as duas portas de entrada em uma casa (13.4).
@@ -13,6 +13,7 @@ import { supabase } from '@/dados/supabase'
  */
 
 export async function entrarComGoogle(): Promise<void> {
+  const supabase = await cliente()
   const { error } = await supabase.auth.signInWithOAuth({
     provider: 'google',
     options: { redirectTo: window.location.origin },
@@ -26,20 +27,30 @@ export async function entrarComGoogle(): Promise<void> {
  * próximo login acharia que já sincronizou o que não tem.
  */
 export async function sair(): Promise<void> {
+  const supabase = await cliente()
   await supabase.auth.signOut()
   await limparBaseLocal()
   esquecerSync(TABELAS_ESPELHADAS)
 }
 
 export async function sessaoAtual(): Promise<Session | null> {
+  const supabase = await cliente()
   const { data } = await supabase.auth.getSession()
   return data.session
 }
 
-/** Avisa a cada mudança de sessão, incluindo a troca de token. */
-export function observarSessao(
+/**
+ * Avisa a cada mudança de sessão, incluindo a troca de token.
+ *
+ * Assíncrona porque o client chega por `import()` dinâmico. Devolve o
+ * desligamento numa promessa, e quem chama precisa aguardá-la no cleanup: sem
+ * isso, um componente que desmonta antes de o client carregar deixaria a
+ * inscrição viva.
+ */
+export async function observarSessao(
   aoMudar: (sessao: Session | null) => void,
-): () => void {
+): Promise<() => void> {
+  const supabase = await cliente()
   const { data } = supabase.auth.onAuthStateChange((_evento, sessao) => {
     aoMudar(sessao)
   })
@@ -56,6 +67,7 @@ export function observarSessao(
  * casa alheia.
  */
 export async function criarCasa(nome: string): Promise<string> {
+  const supabase = await cliente()
   const { data, error } = await supabase.rpc('criar_casa', { p_nome: nome })
   if (error !== null) throw error
   return String(data)
@@ -63,6 +75,7 @@ export async function criarCasa(nome: string): Promise<string> {
 
 /** A outra porta (13.4, 5.10). O token vem do link, e quem o resolve é a função. */
 export async function aceitarConvite(token: string): Promise<string> {
+  const supabase = await cliente()
   const { data, error } = await supabase.rpc('aceitar_convite', {
     p_token: token,
   })

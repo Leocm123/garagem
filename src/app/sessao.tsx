@@ -20,7 +20,14 @@ export function ProvedorDeSessao({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     void sessaoAtual().then(setSessaoDeAuth)
-    return observarSessao(setSessaoDeAuth)
+
+    // O client chega por `import()` dinâmico, então a inscrição também. Guardar
+    // a promessa e desligar por ela cobre o caso de desmontar antes de o chunk
+    // carregar, que deixaria uma inscrição órfã.
+    const inscricao = observarSessao(setSessaoDeAuth)
+    return () => {
+      void inscricao.then((desligar) => desligar())
+    }
   }, [])
 
   // Os gatilhos da 13.6 ligam junto com a sessão e desligam com ela: sem sessão

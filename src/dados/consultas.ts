@@ -1,3 +1,4 @@
+import { useMemo } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 
 import { base } from '@/dados/dexie'
@@ -124,11 +125,13 @@ export function useAbastecimentosRecentes(quantidade: number): Abastecimento[] |
  * Os registros com operação pendente no outbox, para o indicador discreto de
  * não sincronizado na linha do histórico (7.3).
  */
-export function useIdsPendentes(): Set<string> | undefined {
-  return useLiveQuery(async () => {
+export function useIdsPendentes(): Set<string> {
+  const ids = useLiveQuery(async () => {
     const fila = await base.outbox.toArray()
-    return new Set(fila.map((operacao) => String(operacao.payload.id)))
+    return fila.map((operacao) => String(operacao.payload.id))
   }, [])
+
+  return useMemo(() => new Set(ids ?? []), [ids])
 }
 
 /** A linha do usuário logado, que é o critério de "pertence a uma casa" (6.2). */
