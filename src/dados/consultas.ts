@@ -7,6 +7,7 @@ import {
   usuarioEstaAtivo,
   veiculoEstaAtivo,
   type Abastecimento,
+  type Casa,
   type Posto,
   type Usuario,
   type Veiculo,
@@ -138,4 +139,25 @@ export function useUsuarioLogado(idDeAuth: string | null): Usuario | null | unde
     if (usuario === undefined || !usuarioEstaAtivo(usuario)) return null
     return usuario
   }, [idDeAuth])
+}
+
+/**
+ * Todos os registros ativos da casa.
+ *
+ * O dashboard (6.4) precisa de vários meses ao mesmo tempo — o total do mês, o
+ * do mês anterior para a variação, e seis meses para o gráfico — e o histórico
+ * (6.7) precisa da série inteira para agrupar. Carregar tudo e recortar em
+ * memória é o mais simples, e na escala desta casa é irrelevante: quatro
+ * pessoas produzem algumas centenas de linhas por ano.
+ */
+export function useAbastecimentosAtivos(): Abastecimento[] | undefined {
+  return useLiveQuery(async () => {
+    const registros = await base.abastecimento.toArray()
+    return registros.filter(abastecimentoEstaAtivo)
+  }, [])
+}
+
+/** A casa, que é uma linha só. O nome dela vai no cabeçalho do PDF (9.2). */
+export function useCasa(): Casa | undefined {
+  return useLiveQuery(async () => (await base.casa.toArray())[0], [])
 }

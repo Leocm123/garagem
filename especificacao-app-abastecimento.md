@@ -1,8 +1,10 @@
 # Garagem: App de Controle de Abastecimento
 
-**Versão:** 1.6
-**Data:** 20 de agosto de 2026
+**Versão:** 1.7
+**Data:** 21 de agosto de 2026
 **Status:** Definição fechada, pronta para implementação
+
+> **Alterações da 1.7.** A 13.10 e o README registram que a verificação no Supabase real foi feita, com o que exatamente foi confirmado — ela deixou de ser pendência, e a ressalva continua valendo só para mudança futura de policy, trigger ou função. A 8.5 ganhou os dois formatos que a 6.4 e a 6.7 já exibiam sem ter onde estarem definidos: rótulo de mês e proporção do total.
 
 > **Alterações da 1.6.** A 13.6 ganhou a quarentena: linha ilegível é guardada com a origem e o `atualizado_em`, e todo pull tenta reprocessá-la antes de seguir. Sem isso o marcador era o único caminho de volta, e linha pulada antes de uma correção de mapper ficaria ausente naquele aparelho para sempre. A 13.10 passou a separar os dois modos de falha do método de verificar propriedade, porque o segundo — gerador que nunca visita a região onde o invariante importa — não aparece quebrando o código.
 
@@ -546,6 +548,8 @@ Suportar tema claro e escuro seguindo a preferência do sistema, com alternânci
 - Odômetro: separador de milhar, sufixo ` km`
 - Consumo: 1 casa, sufixo ` km/L`
 - Custo por km: 2 casas, formato `R$ 0,84/km`. Menos casas que o preço por litro de propósito: o preço por litro é um valor lido na bomba e conferido no cupom, o custo por km é uma média que muda a cada registro, e a terceira casa dele seria precisão falsa. A unidade interna continua em milirreais por km, para que o arredondamento aconteça só na exibição
+- Rótulo de mês: `agosto de 2026`, no seletor do dashboard (6.4) e no cabeçalho de grupo do histórico (6.7). É a data em detalhe desta mesma lista sem o dia, e não um terceiro formato. A forma abreviada `agosto/2026` existe só no resumo do WhatsApp (9.1), onde a linha precisa ser curta
+- Proporção do total: `42%`, sem casa decimal e sem sinal, como no exemplo da 9.1 — `Civic do pai: R$ 520,00 (42%)`. Usada no card de veículo do dashboard (6.4) e na exportação. Não leva sinal porque a parte nunca é negativa nem maior que o todo, o que a distingue da variação entre meses abaixo. Total zero não produz percentual: não é `0%`, é ausência de número, e o bloco que o exibiria não tem o que exibir
 - Variação percentual entre meses: sem casa decimal e com sinal sempre explícito, `+12%` ou `-8%`. Quando o mês anterior não teve gasto, exibir `novo` em vez de percentual, porque variação contra zero não é número. Quando a variação arredondar para zero, exibir `0%` sem sinal: `+0%` e `-0%` parecem defeito
 - Data em listas: `12 ago`. Data em detalhe: `12 de agosto de 2026`
 
@@ -900,6 +904,16 @@ Exemplo escolhido a dedo não é suficiente nesta camada, e isso não é opiniã
 Esta camada existe porque, pela 13.1, a RLS é a **única** fronteira de segurança do app. Não há backend, e o que mora só no JavaScript é contornável pelo devtools. Fronteira de segurança sem teste de regressão quebra em silêncio quando alguém mexe numa policy meses depois. O harness cobre pelo menos: as duas portas de entrada da 13.4, o ciclo de vida do convite, quem escreve o quê em cada tabela, os triggers de imutabilidade e coerência, a regra 3.3 do último admin, o soft delete e a idempotência do upsert por `id`. Também verifica a estrutura: RLS habilitada em toda tabela, nenhuma policy de delete, e todo índice com nome na convenção do projeto.
 
 **Limitação, que precisa ficar explícita:** o harness roda sobre PGlite com autenticação stubada, e isso **não é idêntico ao Supabase**. Roles, o comportamento de `auth.uid()` e o formato do nome e do e-mail vindos do `raw_user_meta_data` do Google se comportam diferente no ambiente real. Passar no harness não substitui verificar no projeto de verdade, e nenhuma mudança de policy deve ir para produção só com o verde local.
+
+**Verificação no ambiente real: feita.** Em 20 de agosto de 2026, depois da fase 3, o caminho inteiro foi exercitado num projeto Supabase de verdade, com Google OAuth configurado e uso em celular:
+
+- as cinco migrations aplicadas na ordem, sem erro
+- login com Google, e `criar_casa` criando casa e admin
+- **nome e e-mail vindos do `raw_user_meta_data` chegando corretos na linha de `usuario`**, que era a dúvida específica desta ressalva
+- cadastro de veículo, que exige conexão (7.4)
+- registro de abastecimento pelo celular, com o fluxo da 6.5
+
+Isso encerra a pendência de "conferir no projeto de verdade" para o schema, as funções de entrada e o fluxo de registro. O que **continua valendo** é a parte prospectiva da ressalva: mudança de policy, de trigger ou das funções `SECURITY DEFINER` precisa ser reverificada no ambiente real, porque o verde do harness não cobre roles nem o formato do metadado do Google.
 
 **3. Playwright em um único fluxo crítico:** registrar offline, voltar a ficar online, confirmar que sincronizou sem duplicar.
 

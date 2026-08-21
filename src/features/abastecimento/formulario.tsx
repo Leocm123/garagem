@@ -1,6 +1,10 @@
 import { useEffect, useMemo, useState } from 'react'
 
-import { salvarNovoAbastecimento, type ContextoDeEscrita } from '@/dados/sync'
+import {
+  salvarEdicaoDeAbastecimento,
+  salvarNovoAbastecimento,
+  type ContextoDeEscrita,
+} from '@/dados/sync'
 import {
   avisoDeOdometro,
   derivar,
@@ -26,7 +30,10 @@ import { Label } from '@/ui/label'
 import { aplicarMascara, escreverMascara } from '@/ui/mascara'
 import { Switch } from '@/ui/switch'
 import { cn } from '@/ui/utils'
-import { valoresIniciais } from '@/features/abastecimento/valores-iniciais'
+import {
+  entradaDoRegistro,
+  valoresIniciais,
+} from '@/features/abastecimento/valores-iniciais'
 
 /**
  * O formulário de novo abastecimento (6.5).
@@ -60,6 +67,12 @@ type Props = {
   aoEscolherVeiculo: (veiculoId: string) => void
   aoSalvar: () => void
   aoCancelar: () => void
+  /**
+   * Presente quando é edição (5.7), ausente quando é registro novo. Em edição, o
+   * odômetro anterior ignora o próprio registro: ele não pode ser referência de
+   * si mesmo.
+   */
+  emEdicao?: Abastecimento
 }
 
 export function FormularioDeAbastecimento({
@@ -72,15 +85,18 @@ export function FormularioDeAbastecimento({
   aoEscolherVeiculo,
   aoSalvar,
   aoCancelar,
+  emEdicao,
 }: Props) {
   const iniciais = useMemo(
     () =>
-      valoresIniciais({
-        usuarioId: contexto.usuario_id,
-        ultimoVeiculoId,
-        veiculosAtivos: veiculos,
-      }),
-    [contexto.usuario_id, ultimoVeiculoId, veiculos],
+      emEdicao !== undefined
+        ? entradaDoRegistro(emEdicao)
+        : valoresIniciais({
+            usuarioId: contexto.usuario_id,
+            ultimoVeiculoId,
+            veiculosAtivos: veiculos,
+          }),
+    [emEdicao, contexto.usuario_id, ultimoVeiculoId, veiculos],
   )
 
   const [entrada, setEntrada] = useState<EntradaDeAbastecimento | null>(iniciais)
@@ -91,8 +107,10 @@ export function FormularioDeAbastecimento({
     if (iniciais !== null) aoEscolherVeiculo(iniciais.veiculo_id)
   }, [iniciais, aoEscolherVeiculo])
 
-  const [valor, setValor] = useState<number | null>(null)
-  const [detalhes, setDetalhes] = useState(false)
+  const [valor, setValor] = useState<number | null>(emEdicao?.valor_total ?? null)
+  // Em edição os opcionais já vêm preenchidos, então esconder tudo atrás de
+  // "Mais detalhes" faria a pessoa procurar o que ela mesma digitou.
+  const [detalhes, setDetalhes] = useState(emEdicao !== undefined)
   const [avisoAceito, setAvisoAceito] = useState(false)
   const [salvando, setSalvando] = useState(false)
   const [erro, setErro] = useState<string | null>(null)
@@ -119,7 +137,7 @@ export function FormularioDeAbastecimento({
     preco_litro: entrada.preco_litro,
   })
 
-  const anterior = odometroAnterior(registrosDoVeiculo, entrada.data)
+  const anterior = odometroAnterior(registrosDoVeiculo, entrada.data, emEdicao?.id)
   const aviso = avisoDeOdometro(entrada.odometro, anterior)
   const precisaConfirmarAviso = aviso !== null && !avisoAceito
 
@@ -144,7 +162,11 @@ export function FormularioDeAbastecimento({
 
     setSalvando(true)
     try {
-      await salvarNovoAbastecimento(candidata.data, contexto)
+      if (emEdicao === undefined) {
+        await salvarNovoAbastecimento(candidata.data, contexto)
+      } else {
+        await salvarEdicaoDeAbastecimento(emEdicao.id, candidata.data, contexto)
+      }
       aoSalvar()
     } catch (falha) {
       setErro(falha instanceof Error ? falha.message : 'Não foi possível salvar.')

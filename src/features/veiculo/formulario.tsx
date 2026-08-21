@@ -37,28 +37,40 @@ type Props = {
   veiculos: readonly Veiculo[]
   aoCriar: () => void
   aoCancelar?: () => void
+  /** Presente quando é edição (6.6). Ausente quando é cadastro novo (6.3). */
+  emEdicao?: Veiculo
 }
 
 const COMBUSTIVEIS = esquemaCombustivel.options
 
-export function FormularioDeVeiculo({ casaId, veiculos, aoCriar, aoCancelar }: Props) {
-  const livres = coresLivres(veiculos)
-  const [apelido, setApelido] = useState('')
-  const [tipo, setTipo] = useState<TipoVeiculo>('carro')
-  const [cor, setCor] = useState<CorVeiculo>(livres[0] ?? 'azul')
-  const [aceitos, setAceitos] = useState<Combustivel[]>(['gasolina'])
-  const [padrao, setPadrao] = useState<Combustivel>('gasolina')
-  const [marca, setMarca] = useState('')
-  const [modelo, setModelo] = useState('')
-  const [ano, setAno] = useState('')
-  const [placa, setPlaca] = useState('')
+export function FormularioDeVeiculo({
+  casaId,
+  veiculos,
+  aoCriar,
+  aoCancelar,
+  emEdicao,
+}: Props) {
+  const livres = coresLivres(veiculos, emEdicao?.id)
+  const [apelido, setApelido] = useState(emEdicao?.apelido ?? '')
+  const [tipo, setTipo] = useState<TipoVeiculo>(emEdicao?.tipo ?? 'carro')
+  const [cor, setCor] = useState<CorVeiculo>(emEdicao?.cor ?? livres[0] ?? 'azul')
+  const [aceitos, setAceitos] = useState<Combustivel[]>(
+    emEdicao?.combustiveis_aceitos ?? ['gasolina'],
+  )
+  const [padrao, setPadrao] = useState<Combustivel>(
+    emEdicao?.combustivel_padrao ?? 'gasolina',
+  )
+  const [marca, setMarca] = useState(emEdicao?.marca ?? '')
+  const [modelo, setModelo] = useState(emEdicao?.modelo ?? '')
+  const [ano, setAno] = useState(emEdicao?.ano === null || emEdicao === undefined ? '' : String(emEdicao.ano))
+  const [placa, setPlaca] = useState(emEdicao?.placa ?? '')
   const [salvando, setSalvando] = useState(false)
   const [erro, setErro] = useState<string | null>(null)
 
   // 4.3: a cor deveria ser única entre os ativos, mas a regra tem exceção
   // quando as oito estão em uso. Por isso isto é aviso, e não bloqueio, e por
   // isso não existe constraint no banco.
-  const conflitoDeCor = veiculoComAMesmaCor(cor, veiculos)
+  const conflitoDeCor = veiculoComAMesmaCor(cor, veiculos, emEdicao?.id)
 
   function alternarCombustivel(tipo: Combustivel) {
     const proximos = aceitos.includes(tipo)
@@ -91,9 +103,12 @@ export function FormularioDeVeiculo({ casaId, veiculos, aoCriar, aoCancelar }: P
     setSalvando(true)
     setErro(null)
     try {
-      const { error } = await supabase
-        .from('veiculo')
-        .insert({ ...candidato.data, casa_id: casaId })
+      // Escrita direta, sem outbox: a 7.4 exige conexão para veículo. `casa_id`
+      // não vai no update — é imutável, e mandar de novo só pediria recusa.
+      const { error } =
+        emEdicao === undefined
+          ? await supabase.from('veiculo').insert({ ...candidato.data, casa_id: casaId })
+          : await supabase.from('veiculo').update(candidato.data).eq('id', emEdicao.id)
       if (error !== null) throw error
 
       await sincronizar()
@@ -279,7 +294,7 @@ export function FormularioDeVeiculo({ casaId, veiculos, aoCriar, aoCancelar }: P
           </Button>
         )}
         <Button type="submit" size="lg" disabled={salvando} className="h-11 flex-1">
-          Salvar veículo
+          {emEdicao === undefined ? 'Salvar veículo' : 'Salvar alterações'}
         </Button>
       </div>
     </form>

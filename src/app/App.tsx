@@ -1,9 +1,9 @@
 import { useState } from 'react'
 
-import { entrarComGoogle, criarCasa, sair } from '@/dados/auth'
+import { criarCasa, entrarComGoogle, sair } from '@/dados/auth'
 import {
+  useAbastecimentosAtivos,
   useAbastecimentosDoVeiculo,
-  useAbastecimentosRecentes,
   useIdsPendentes,
   usePostosOrdenados,
   useTodosOsVeiculos,
@@ -11,31 +11,37 @@ import {
   useUsuariosAtivos,
   useVeiculosAtivos,
 } from '@/dados/consultas'
+import { limparFrotaDeExemplo, semearFrotaDeExemplo } from '@/dados/semear-dev'
 import { sincronizar } from '@/dados/sync'
-import { ProvedorDeSessao } from '@/app/sessao'
 import { useSessao } from '@/app/contexto-de-sessao'
+import { ProvedorDeSessao } from '@/app/sessao'
+import { TabBar, type Aba } from '@/app/navegacao'
+import { DetalheDeAbastecimento } from '@/features/abastecimento/detalhe'
 import { FormularioDeAbastecimento } from '@/features/abastecimento/formulario'
+import { Historico } from '@/features/abastecimento/historico'
+import { Inicio } from '@/features/dashboard/inicio'
 import { FormularioDeVeiculo } from '@/features/veiculo/formulario'
-import { formatarDataCurta, formatarMoeda, type Usuario } from '@/dominio'
+import { DetalheDeVeiculo, ListaDeVeiculos } from '@/features/veiculo/veiculos'
+import {
+  mesDeHoje,
+  veiculoEstaAtivo,
+  type Mes,
+  type Usuario,
+  type Veiculo,
+} from '@/dominio'
 import { Button } from '@/ui/button'
-import { CORES_VEICULO } from '@/ui/cores-veiculo'
 import { Input } from '@/ui/input'
 import { Label } from '@/ui/label'
-import {
-  Sheet,
-  SheetContent,
-  SheetHeader,
-  SheetTitle,
-} from '@/ui/sheet'
+import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/ui/sheet'
 
 /**
- * A casca do app da fase 3.
+ * A casca do app: login (6.2), onboarding (6.3), as três abas da 6.1 e as folhas
+ * de formulário e detalhe.
  *
- * O que existe aqui: login (6.2), onboarding (6.3), cadastro de veículo e o
- * botão `(+)` com o formulário de abastecimento (6.5). O Início de verdade
- * (6.4), o Histórico (6.7) e a tab bar completa (6.1) são da fase 4 — o que
- * aparece abaixo do botão é a lista mínima que prova que o registro entrou e
- * saiu da base local.
+ * Navegação por estado, sem router. São três abas e duas telas de detalhe, e a
+ * 13.2 escolheu SPA estática sem SSR: um router traria rota, história e
+ * carregamento assíncrono para resolver um problema que não existe aqui. Quando
+ * a exportação (seção 9) pedir link compartilhável, o custo de trocar é baixo.
  */
 export default function App() {
   return (
@@ -54,18 +60,18 @@ function Roteador() {
     case 'sem-sessao':
       return <Login />
     case 'primeiro-sync':
-      return (
-        <Aviso texto="Buscando sua casa. Na primeira vez o app precisa de conexão." />
-      )
+      return <Aviso texto="Buscando sua casa. Na primeira vez o app precisa de conexão." />
     case 'sem-casa':
       return <Onboarding />
     case 'pronta':
-      return <Inicio usuario={sessao.usuario} />
+      return <Aplicacao usuario={sessao.usuario} />
   }
 }
 
 function Moldura({ children }: { children: React.ReactNode }) {
-  return <main className="mx-auto flex min-h-dvh max-w-md flex-col p-6">{children}</main>
+  return (
+    <main className="mx-auto flex min-h-dvh max-w-md flex-col px-6 pt-6">{children}</main>
+  )
 }
 
 function Aviso({ texto }: { texto: string }) {
@@ -107,10 +113,10 @@ function Login() {
 }
 
 /**
- * 6.3: só para quem não tem casa. Criar casa, cadastrar o primeiro veículo.
+ * 6.3: só para quem não tem casa.
  *
- * A opção "tenho um convite" da 6.3 depende do link com token (5.10) e entra
- * junto com a tela de membros, na fase 5.
+ * A opção "tenho um convite" depende do link com token (5.10) e entra junto com
+ * a tela de membros, na fase 5.
  */
 function Onboarding() {
   const [nome, setNome] = useState('')
@@ -169,131 +175,226 @@ function Onboarding() {
   )
 }
 
-function Inicio({ usuario }: { usuario: Usuario }) {
-  const veiculos = useVeiculosAtivos()
-  const todos = useTodosOsVeiculos()
+type Folha =
+  | { tipo: 'nenhuma' }
+  | { tipo: 'novo-abastecimento' }
+  | { tipo: 'detalhe-abastecimento'; id: string }
+  | { tipo: 'editar-abastecimento'; id: string }
+  | { tipo: 'novo-veiculo' }
+  | { tipo: 'editar-veiculo'; id: string }
+
+function Aplicacao({ usuario }: { usuario: Usuario }) {
+  const veiculosAtivos = useVeiculosAtivos()
+  const veiculos = useTodosOsVeiculos()
   const postos = usePostosOrdenados()
   const usuarios = useUsuariosAtivos()
-  const recentes = useAbastecimentosRecentes(10)
+  const abastecimentos = useAbastecimentosAtivos()
   const pendentes = useIdsPendentes()
   const ultimoVeiculoId = useUltimoVeiculoDoUsuario(usuario.id)
 
-  const [aberto, setAberto] = useState<'nenhum' | 'abastecimento' | 'veiculo'>('nenhum')
-  const [veiculoEscolhido, setVeiculoEscolhido] = useState<string | null>(null)
-  const registrosDoVeiculo = useAbastecimentosDoVeiculo(
-    veiculoEscolhido ?? ultimoVeiculoId ?? null,
-  )
+  const [aba, setAba] = useState<Aba>('inicio')
+  const [mes, setMes] = useState<Mes>(mesDeHoje())
+  const [folha, setFolha] = useState<Folha>({ tipo: 'nenhuma' })
+  const [veiculoAberto, setVeiculoAberto] = useState<string | null>(null)
+  const [filtroDeVeiculo, setFiltroDeVeiculo] = useState<string | null>(null)
 
-  const semVeiculo = veiculos !== undefined && veiculos.length === 0
+  // O aviso de odômetro da 5.5 precisa dos registros do veículo escolhido no
+  // formulário, e é a tela que consulta o Dexie (13.3).
+  const [veiculoNoFormulario, setVeiculoNoFormulario] = useState<string | null>(null)
+  const registrosDoVeiculo = useAbastecimentosDoVeiculo(veiculoNoFormulario)
+
+  const contexto = { casa_id: usuario.casa_id, usuario_id: usuario.id }
+  const fechar = () => setFolha({ tipo: 'nenhuma' })
+  const semVeiculo = veiculosAtivos !== undefined && veiculosAtivos.length === 0
+
+  const registroDaFolha =
+    folha.tipo === 'detalhe-abastecimento' || folha.tipo === 'editar-abastecimento'
+      ? abastecimentos?.find((linha) => linha.id === folha.id)
+      : undefined
+
+  const veiculoDaFolha =
+    folha.tipo === 'editar-veiculo'
+      ? veiculos?.find((item) => item.id === folha.id)
+      : undefined
+
+  const detalheDeVeiculo =
+    veiculoAberto === null ? undefined : veiculos?.find((item) => item.id === veiculoAberto)
 
   return (
     <Moldura>
       <header className="flex items-baseline justify-between">
         <h1 className="text-xl font-semibold tracking-tight">Garagem</h1>
-        <Button variant="ghost" size="xs" onClick={() => void sair()}>
-          Sair
-        </Button>
+        <div className="flex items-center gap-1">
+          {/* Ajustes vive no canto do Início, que a 6.1 permite. A tela é da fase 5. */}
+          {import.meta.env.DEV && (
+            <>
+              <Button
+                variant="ghost"
+                size="xs"
+                onClick={() => void semearFrotaDeExemplo()}
+                title="Só em desenvolvimento"
+              >
+                Semear
+              </Button>
+              <Button variant="ghost" size="xs" onClick={() => void limparFrotaDeExemplo()}>
+                Limpar
+              </Button>
+            </>
+          )}
+          <Button variant="ghost" size="xs" onClick={() => void sair()}>
+            Sair
+          </Button>
+        </div>
       </header>
 
-      <p className="mt-1 text-sm text-muted-foreground">
-        Fase 3: registro funcionando. O Início da 6.4 entra na fase 4.
-      </p>
-
-      <section className="mt-6 flex flex-1 flex-col gap-2">
-        {recentes === undefined && <p className="text-sm text-muted-foreground">Carregando.</p>}
-
-        {recentes?.length === 0 && (
-          <p className="text-sm text-muted-foreground">
-            {semVeiculo
-              ? 'Cadastre um veículo para começar.'
-              : 'Nenhum abastecimento ainda. Toque no + para registrar.'}
-          </p>
-        )}
-
-        {recentes?.map((linha) => {
-          const veiculo = todos?.find((item) => item.id === linha.veiculo_id)
-          return (
-            <article
-              key={linha.id}
-              className="flex items-stretch overflow-hidden rounded-lg border bg-card"
-            >
-              <span
-                aria-hidden
-                className="w-1 shrink-0"
-                style={{
-                  backgroundColor:
-                    veiculo === undefined ? 'transparent' : CORES_VEICULO[veiculo.cor].hex,
-                }}
-              />
-              <div className="flex flex-1 items-center justify-between px-3 py-2.5">
-                <div>
-                  <p className="text-sm font-medium">{veiculo?.apelido ?? 'Veículo'}</p>
-                  <p className="text-xs text-muted-foreground tabular-nums">
-                    {formatarDataCurta(linha.data)}
-                    {pendentes?.has(linha.id) === true && ' · pendente'}
-                  </p>
-                </div>
-                <p className="text-sm font-semibold tabular-nums">
-                  {formatarMoeda(linha.valor_total)}
-                </p>
-              </div>
-            </article>
+      <div className="mt-4 flex-1">
+        {abastecimentos === undefined || veiculos === undefined ? (
+          <p className="text-sm text-muted-foreground">Carregando.</p>
+        ) : aba === 'inicio' ? (
+          <Inicio
+            mes={mes}
+            aoTrocarMes={setMes}
+            abastecimentos={abastecimentos}
+            veiculos={veiculos}
+            usuarios={usuarios ?? []}
+            pendentes={pendentes}
+            aoRegistrar={() => setFolha({ tipo: 'novo-abastecimento' })}
+            aoAbrirHistorico={() => setAba('historico')}
+            aoAbrirRegistro={(id) => setFolha({ tipo: 'detalhe-abastecimento', id })}
+          />
+        ) : aba === 'veiculos' ? (
+          detalheDeVeiculo === undefined ? (
+            <ListaDeVeiculos
+              veiculos={veiculos}
+              abastecimentos={abastecimentos}
+              aoAbrir={setVeiculoAberto}
+              aoCadastrar={() => setFolha({ tipo: 'novo-veiculo' })}
+            />
+          ) : (
+            <DetalheDeVeiculo
+              veiculo={detalheDeVeiculo}
+              abastecimentos={abastecimentos}
+              papel={usuario.papel}
+              mes={mes}
+              aoVoltar={() => setVeiculoAberto(null)}
+              aoEditar={() => setFolha({ tipo: 'editar-veiculo', id: detalheDeVeiculo.id })}
+              aoVerHistorico={() => {
+                setFiltroDeVeiculo(detalheDeVeiculo.id)
+                setAba('historico')
+              }}
+            />
           )
-        })}
-      </section>
-
-      {/* 6.1: o (+) elevado e sempre alcançável com o polegar. */}
-      <div className="sticky bottom-0 flex gap-2 bg-background pt-4 pb-2">
-        <Button variant="outline" size="lg" className="h-12" onClick={() => setAberto('veiculo')}>
-          Veículo
-        </Button>
-        <Button
-          size="lg"
-          className="h-12 flex-1 text-base"
-          disabled={semVeiculo}
-          onClick={() => setAberto('abastecimento')}
-        >
-          + Abastecimento
-        </Button>
+        ) : (
+          <Historico
+            key={filtroDeVeiculo ?? 'tudo'}
+            abastecimentos={abastecimentos}
+            veiculos={veiculos}
+            postos={postos ?? []}
+            usuarios={usuarios ?? []}
+            pendentes={pendentes}
+            filtroInicial={filtroDeVeiculo === null ? undefined : { veiculoId: filtroDeVeiculo }}
+            aoAbrirRegistro={(id) => setFolha({ tipo: 'detalhe-abastecimento', id })}
+          />
+        )}
       </div>
 
-      <Sheet
-        open={aberto !== 'nenhum'}
-        onOpenChange={(estaAberto) => !estaAberto && setAberto('nenhum')}
-      >
+      <TabBar
+        aba={aba}
+        aoTrocar={(proxima) => {
+          setAba(proxima)
+          if (proxima !== 'historico') setFiltroDeVeiculo(null)
+          if (proxima !== 'veiculos') setVeiculoAberto(null)
+        }}
+        aoRegistrar={() => setFolha({ tipo: 'novo-abastecimento' })}
+        podeRegistrar={!semVeiculo}
+      />
+
+      <Sheet open={folha.tipo !== 'nenhuma'} onOpenChange={(aberta) => !aberta && fechar()}>
         <SheetContent side="bottom" className="max-h-[92dvh] overflow-y-auto">
           <SheetHeader>
-            <SheetTitle>
-              {aberto === 'veiculo' ? 'Novo veículo' : 'Novo abastecimento'}
-            </SheetTitle>
+            <SheetTitle>{tituloDaFolha(folha)}</SheetTitle>
           </SheetHeader>
 
-          <div className="px-4 pb-6">
-            {aberto === 'veiculo' && (
-              <FormularioDeVeiculo
-                casaId={usuario.casa_id}
-                veiculos={todos ?? []}
-                aoCriar={() => setAberto('nenhum')}
-                aoCancelar={() => setAberto('nenhum')}
+          <div className="px-4 pb-8">
+            {(folha.tipo === 'novo-abastecimento' ||
+              folha.tipo === 'editar-abastecimento') &&
+              veiculosAtivos !== undefined && (
+                <FormularioDeAbastecimento
+                  contexto={contexto}
+                  // Em edição o veículo do registro pode já ter sido arquivado, e
+                  // a 5.8 mantém o registro editável: por isso a lista de chips
+                  // inclui o veículo dele.
+                  veiculos={
+                    folha.tipo === 'editar-abastecimento' && registroDaFolha !== undefined
+                      ? veiculosComOEscolhido(veiculos ?? [], registroDaFolha.veiculo_id)
+                      : veiculosAtivos
+                  }
+                  postos={postos ?? []}
+                  usuarios={usuarios ?? []}
+                  ultimoVeiculoId={ultimoVeiculoId ?? null}
+                  registrosDoVeiculo={registrosDoVeiculo ?? []}
+                  aoEscolherVeiculo={setVeiculoNoFormulario}
+                  emEdicao={folha.tipo === 'editar-abastecimento' ? registroDaFolha : undefined}
+                  aoSalvar={fechar}
+                  aoCancelar={fechar}
+                />
+              )}
+
+            {folha.tipo === 'detalhe-abastecimento' && registroDaFolha !== undefined && (
+              <DetalheDeAbastecimento
+                registro={registroDaFolha}
+                veiculo={veiculos?.find((item) => item.id === registroDaFolha.veiculo_id)}
+                posto={postos?.find((item) => item.id === registroDaFolha.posto_id)}
+                usuarios={usuarios ?? []}
+                usuario={{ id: usuario.id, papel: usuario.papel }}
+                contexto={contexto}
+                pendente={pendentes?.has(registroDaFolha.id) === true}
+                aoEditar={() =>
+                  setFolha({ tipo: 'editar-abastecimento', id: registroDaFolha.id })
+                }
+                aoExcluir={fechar}
               />
             )}
 
-            {aberto === 'abastecimento' && veiculos !== undefined && (
-              <FormularioDeAbastecimento
-                contexto={{ casa_id: usuario.casa_id, usuario_id: usuario.id }}
-                veiculos={veiculos}
-                postos={postos ?? []}
-                usuarios={usuarios ?? []}
-                ultimoVeiculoId={ultimoVeiculoId ?? null}
-                registrosDoVeiculo={registrosDoVeiculo ?? []}
-                aoEscolherVeiculo={setVeiculoEscolhido}
-                aoSalvar={() => setAberto('nenhum')}
-                aoCancelar={() => setAberto('nenhum')}
+            {(folha.tipo === 'novo-veiculo' || folha.tipo === 'editar-veiculo') && (
+              <FormularioDeVeiculo
+                casaId={usuario.casa_id}
+                veiculos={veiculos ?? []}
+                emEdicao={veiculoDaFolha}
+                aoCriar={fechar}
+                aoCancelar={fechar}
               />
             )}
           </div>
         </SheetContent>
       </Sheet>
     </Moldura>
+  )
+}
+
+function tituloDaFolha(folha: Folha): string {
+  switch (folha.tipo) {
+    case 'novo-abastecimento':
+      return 'Novo abastecimento'
+    case 'editar-abastecimento':
+      return 'Editar abastecimento'
+    case 'detalhe-abastecimento':
+      return 'Abastecimento'
+    case 'novo-veiculo':
+      return 'Novo veículo'
+    case 'editar-veiculo':
+      return 'Editar veículo'
+    case 'nenhuma':
+      return ''
+  }
+}
+
+/** Os ativos mais o escolhido, mesmo que ele tenha sido arquivado (5.8). */
+function veiculosComOEscolhido(
+  veiculos: readonly Veiculo[],
+  escolhidoId: string,
+): Veiculo[] {
+  return veiculos.filter(
+    (veiculo) => veiculoEstaAtivo(veiculo) || veiculo.id === escolhidoId,
   )
 }

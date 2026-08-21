@@ -1,5 +1,6 @@
 import {
   hojeEmSaoPaulo,
+  type Abastecimento,
   type EntradaDeAbastecimento,
   type Veiculo,
 } from '@/dominio'
@@ -70,4 +71,25 @@ function veiculoDeAbertura(contexto: ContextoDeAbertura): Veiculo | null {
  */
 function combustivelDeAbertura(veiculo: Veiculo) {
   return veiculo.combustivel_padrao
+}
+
+/**
+ * Os campos editáveis de um registro existente (5.7), na forma que o formulário
+ * usa. `id`, `casa_id`, `registrado_por_id` e `criado_em` ficam de fora porque
+ * são imutáveis e a camada de escrita os lê da linha local, não da entrada.
+ */
+export function entradaDoRegistro(linha: Abastecimento): EntradaDeAbastecimento {
+  return {
+    veiculo_id: linha.veiculo_id,
+    data: linha.data,
+    valor_total: linha.valor_total,
+    litros: linha.litros,
+    preco_litro: linha.preco_litro,
+    odometro: linha.odometro,
+    tanque_cheio: linha.tanque_cheio,
+    posto_id: linha.posto_id,
+    combustivel: linha.combustivel,
+    pagante_id: linha.pagante_id,
+    observacao: linha.observacao,
+  }
 }

@@ -57,6 +57,11 @@ Antes de aplicar, vale rodar `npm run test:sql`. Ele exercita as mesmas
 migrations localmente. Lembrando a ressalva da 13.10: é PGlite com auth
 stubado, não é idêntico ao Supabase, e passar nele não dispensa conferir aqui.
 
+Estas migrations **já foram aplicadas e verificadas num projeto real** em 20 de
+agosto de 2026, junto com login, criação de casa, cadastro de veículo e registro
+de abastecimento pelo celular. A ressalva da 13.10 continua valendo para
+mudanças futuras de policy, trigger ou função, não para o que já está aqui.
+
 ### 3. Pegar as chaves
 
 Em Project Settings, na seção de API, copie a URL do projeto e a chave `anon`
@@ -107,6 +112,10 @@ O único método de login é Google (decisão da seção 2).
 Faça login no app. No primeiro acesso não existe linha em `public.usuario`, e é
 por isso que o app manda para o onboarding: quem cria a linha é a função
 `criar_casa` ou `aceitar_convite`, nunca um insert direto (13.4).
+
+Este caminho foi percorrido num projeto real: o nome e o e-mail vindos do
+`raw_user_meta_data` do Google chegam corretos na linha de `usuario`, que era a
+dúvida registrada na 13.10.
 
 ## Estrutura
 

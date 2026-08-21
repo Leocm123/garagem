@@ -242,3 +242,43 @@ export function formatarDataLonga(data: DataIso): string {
   const { dia, mes, ano } = partesDaData(data)
   return `${dia} de ${MESES[mes - 1]} de ${ano}`
 }
+
+/**
+ * `agosto de 2026`. O rótulo do seletor de mês do dashboard (6.4) e o
+ * cabeçalho de grupo do histórico (6.7).
+ *
+ * Recebe `AAAA-MM`, e segue a forma da data em detalhe da 8.5 em vez de
+ * inventar uma terceira: o app já escreve `12 de agosto de 2026`, então o mês
+ * sozinho é o mesmo texto sem o dia.
+ */
+export function formatarMes(mes: string): string {
+  const [ano, numero] = [mes.slice(0, 4), Number(mes.slice(5, 7))]
+  return `${MESES[numero - 1]} de ${ano}`
+}
+
+/** `agosto/2026`. A forma abreviada, que a 9.1 usa no resumo do WhatsApp. */
+export function formatarMesCurto(mes: string): string {
+  return `${MESES[Number(mes.slice(5, 7)) - 1]}/${mes.slice(0, 4)}`
+}
+
+/**
+ * `42%`. O percentual que a parte representa do total, sem casa decimal e sem
+ * sinal, como no exemplo da 9.1: `Civic do pai: R$ 520,00 (42%)`.
+ *
+ * Diferente de `formatarVariacaoMensal`, que é variação entre dois meses e por
+ * isso leva sinal. Aqui a parte nunca é maior que o todo nem negativa, então
+ * sinal só poluiria.
+ *
+ * Total zero devolve `null`: nada representa fração de nada, e o bloco que
+ * mostraria isso não tem o que mostrar.
+ */
+export function formatarProporcao(
+  parte: Centavos,
+  total: Centavos,
+): string | null {
+  garantirInteiroSeguro(parte, 'parte')
+  garantirInteiroSeguro(total, 'total')
+  if (total === 0) return null
+
+  return `${dividirArredondando(parte * 100, total)}%`
+}

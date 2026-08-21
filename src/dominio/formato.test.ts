@@ -7,8 +7,11 @@ import {
   formatarDataLonga,
   formatarLitros,
   formatarMoeda,
+  formatarMes,
+  formatarMesCurto,
   formatarOdometro,
   formatarPrecoLitro,
+  formatarProporcao,
   formatarVariacaoMensal,
 } from '@/dominio/formato'
 
@@ -146,5 +149,30 @@ describe('formatação de data', () => {
     // ser meia-noite UTC.
     expect(formatarDataCurta('2026-08-01')).toBe('1 ago')
     expect(formatarDataLonga('2026-01-01')).toBe('1 de janeiro de 2026')
+  })
+})
+
+describe('formatarMes', () => {
+  it('segue a forma da data em detalhe, sem inventar um terceiro formato', () => {
+    expect(formatarMes('2026-08')).toBe('agosto de 2026')
+    expect(formatarMes('2026-01')).toBe('janeiro de 2026')
+    expect(formatarMes('2026-12')).toBe('dezembro de 2026')
+  })
+
+  it('a forma curta é a da 9.1', () => {
+    expect(formatarMesCurto('2026-08')).toBe('agosto/2026')
+    expect(formatarMesCurto('2026-03')).toBe('março/2026')
+  })
+})
+
+describe('formatarProporcao', () => {
+  it('sem casa decimal e sem sinal, como no exemplo da 9.1', () => {
+    expect(formatarProporcao(52_000, 124_050)).toBe('42%')
+    expect(formatarProporcao(124_050, 124_050)).toBe('100%')
+    expect(formatarProporcao(1, 124_050)).toBe('0%')
+  })
+
+  it('total zero é null, porque nada não é fração de nada', () => {
+    expect(formatarProporcao(0, 0)).toBeNull()
   })
 })
