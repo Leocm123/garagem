@@ -388,6 +388,155 @@ describe('pull (13.6)', () => {
     // O resto passou: uma linha estranha não derruba o espelho inteiro.
     expect(await base.abastecimento.count()).toBe(ABASTECIMENTOS.length)
   })
+})
+
+/**
+ * O caminho de volta da linha ilegível (13.6). Sem ele, o marcador avança por
+ * cima da linha e ela fica invisível neste aparelho para sempre, mesmo depois de
+ * corrigido o defeito que a tornou ilegível — enquanto aparece normalmente para
+ * quem sincronizou depois da correção.
+ */
+describe('quarentena (13.6)', () => {
+  /**
+   * Id válido e um campo que o schema recusa, que é a forma realista do
+   * problema: bandeira nova cadastrada no banco que este cliente ainda não
+   * conhece. A linha existe, é daquele posto, e só não passa pelo mapper.
+   */
+  const LINHA_RUIM = {
+    ...POSTOS[2],
+    bandeira: 'texaco',
+    atualizado_em: '2026-08-20T19:00:00.000Z',
+  }
+
+  it('guarda a linha ilegível com origem, id e atualizado_em', async () => {
+    const servidor = criarServidorFalso()
+    servidor.semear('posto', [LINHA_RUIM])
+
+    const resultado = await puxar(servidor.cliente)
+
+    expect(resultado.ilegiveis).toBe(1)
+    expect(resultado.emQuarentena).toBe(1)
+
+    const guardadas = await base.quarentena.toArray()
+    expect(guardadas[0].tabela).toBe('posto')
+    expect(guardadas[0].id_da_linha).toBe(LINHA_RUIM.id)
+    expect(guardadas[0].atualizado_em).toBe(LINHA_RUIM.atualizado_em)
+    expect(guardadas[0].bruta).toEqual(LINHA_RUIM)
+    expect(guardadas[0].tentativas).toBe(1)
+  })
+
+  it('não duplica a entrada quando a mesma linha ruim volta', async () => {
+    const servidor = criarServidorFalso()
+    servidor.semear('posto', [LINHA_RUIM])
+
+    await puxar(servidor.cliente)
+    // O marcador já passou por esta linha, então o reprocessamento é o único
+    // caminho: é ele que soma a tentativa.
+    await puxar(servidor.cliente)
+
+    const guardadas = await base.quarentena.toArray()
+    expect(guardadas).toHaveLength(1)
+    expect(guardadas[0].tentativas).toBe(2)
+  })
+
+  it('reprocessa e recupera a linha que voltou a ser legível', async () => {
+    const servidor = criarServidorFalso()
+    const alvo = POSTOS[0]
+
+    // É o estado que um defeito de mapper corrigido depois deixa: a mesma linha
+    // bruta, que antes não passava e agora passa.
+    await base.quarentena.put({
+      chave: `posto:${alvo.id}`,
+      tabela: 'posto',
+      id_da_linha: alvo.id,
+      atualizado_em: alvo.atualizado_em,
+      bruta: { ...alvo },
+      erro: 'defeito antigo do mapper',
+      tentativas: 3,
+      primeira_vez_em: '2026-08-20T19:00:00.000Z',
+      ultima_tentativa_em: '2026-08-20T19:00:00.000Z',
+    })
+
+    const resultado = await puxar(servidor.cliente)
+
+    expect(resultado.recuperadas).toBe(1)
+    expect(resultado.emQuarentena).toBe(0)
+    expect(await base.posto.get(alvo.id)).toBeDefined()
+    // E o marcador não foi obstáculo: o servidor nem foi consultado sobre esta
+    // linha, porque o `atualizado_em` dela já tinha passado.
+    expect(resultado.recebidas).toBe(0)
+  })
+
+  it('solta a entrada quando o conflito recusa a linha recuperada', async () => {
+    const servidor = criarServidorFalso()
+    const alvo = POSTOS[0]
+
+    await base.posto.put({ ...alvo, atualizado_em: '2026-12-31T00:00:00.000Z' })
+    await base.quarentena.put({
+      chave: `posto:${alvo.id}`,
+      tabela: 'posto',
+      id_da_linha: alvo.id,
+      atualizado_em: alvo.atualizado_em,
+      bruta: { ...alvo },
+      erro: 'defeito antigo do mapper',
+      tentativas: 1,
+      primeira_vez_em: '2026-08-20T19:00:00.000Z',
+      ultima_tentativa_em: '2026-08-20T19:00:00.000Z',
+    })
+
+    const resultado = await puxar(servidor.cliente)
+
+    // Voltou a ser legível, e a versão local é mais nova. A entrada sai da
+    // quarentena de todo jeito: quarentena é sobre legibilidade, e conflito é
+    // outra decisão. Mantê-la presa aqui seria reprocessar para sempre.
+    expect(resultado.recuperadas).toBe(1)
+    expect(resultado.emQuarentena).toBe(0)
+    expect((await base.posto.get(alvo.id))?.atualizado_em).toBe(
+      '2026-12-31T00:00:00.000Z',
+    )
+  })
+
+  it('solta a entrada quando o servidor manda a mesma linha corrigida', async () => {
+    const servidor = criarServidorFalso()
+    servidor.semear('posto', [LINHA_RUIM])
+
+    await puxar(servidor.cliente)
+    expect(await base.quarentena.count()).toBe(1)
+    expect(await base.posto.count()).toBe(0)
+
+    // O admin corrige a bandeira no servidor: mesmo id, timestamp novo.
+    servidor.semear('posto', [
+      { ...POSTOS[2], atualizado_em: '2026-08-21T10:00:00.000Z' },
+    ])
+
+    const resultado = await puxar(servidor.cliente)
+
+    expect(resultado.aplicadas).toBe(1)
+    expect(resultado.emQuarentena).toBe(0)
+    expect(await base.posto.get(POSTOS[2].id)).toBeDefined()
+  })
+
+  it('guarda sob impressão digital a linha que chega sem id utilizável', async () => {
+    const servidor = criarServidorFalso()
+    servidor.semear('posto', [
+      { id: 42, apelido: 'sem id de verdade', atualizado_em: '2026-08-20T19:00:00.000Z' },
+    ])
+
+    await puxar(servidor.cliente)
+    const guardadas = await base.quarentena.toArray()
+
+    // Sem id não há como aplicar a linha, mas a entrada precisa ser estável:
+    // do contrário cada pull criaria uma entrada nova da mesma linha ruim.
+    expect(guardadas).toHaveLength(1)
+    expect(guardadas[0].id_da_linha).toBeNull()
+    expect(guardadas[0].chave).toMatch(/^posto:sem-id-/)
+
+    await puxar(servidor.cliente)
+    expect(await base.quarentena.count()).toBe(1)
+  })
+})
+
+describe('pull, continuação', () => {
 
   it('devolve interrompido quando não há conexão', async () => {
     const servidor = criarServidorFalso()

@@ -8,6 +8,7 @@ import type {
   Veiculo,
 } from '@/dominio'
 import type { OperacaoDoOutbox } from '@/dados/sync/outbox'
+import type { LinhaEmQuarentena } from '@/dados/sync/quarentena'
 
 /**
  * A base local, que é a **fonte de verdade da interface** (13.3).
@@ -50,6 +51,7 @@ const ESQUEMA = {
   abastecimento:
     'id, casa_id, data, veiculo_id, pagante_id, atualizado_em, [veiculo_id+data]',
   outbox: 'id, criado_local_em, tabela',
+  quarentena: 'chave, tabela',
 } as const
 
 const baseLocal = new Dexie('garagem') as Dexie & {
@@ -59,6 +61,7 @@ const baseLocal = new Dexie('garagem') as Dexie & {
   posto: EntityTable<Posto, 'id'>
   abastecimento: EntityTable<Abastecimento, 'id'>
   outbox: EntityTable<OperacaoDoOutbox, 'id'>
+  quarentena: EntityTable<LinhaEmQuarentena, 'chave'>
 }
 
 baseLocal.version(1).stores(ESQUEMA)
@@ -83,7 +86,15 @@ export type TabelaEspelhada = (typeof TABELAS_ESPELHADAS)[number]
 export async function limparBaseLocal(): Promise<void> {
   await base.transaction(
     'rw',
-    [base.casa, base.usuario, base.veiculo, base.posto, base.abastecimento, base.outbox],
+    [
+      base.casa,
+      base.usuario,
+      base.veiculo,
+      base.posto,
+      base.abastecimento,
+      base.outbox,
+      base.quarentena,
+    ],
     async () => {
       await Promise.all([
         base.casa.clear(),
@@ -92,6 +103,7 @@ export async function limparBaseLocal(): Promise<void> {
         base.posto.clear(),
         base.abastecimento.clear(),
         base.outbox.clear(),
+        base.quarentena.clear(),
       ])
     },
   )

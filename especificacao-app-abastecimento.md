@@ -1,8 +1,10 @@
 # Garagem: App de Controle de Abastecimento
 
-**Versão:** 1.5
+**Versão:** 1.6
 **Data:** 20 de agosto de 2026
 **Status:** Definição fechada, pronta para implementação
+
+> **Alterações da 1.6.** A 13.6 ganhou a quarentena: linha ilegível é guardada com a origem e o `atualizado_em`, e todo pull tenta reprocessá-la antes de seguir. Sem isso o marcador era o único caminho de volta, e linha pulada antes de uma correção de mapper ficaria ausente naquele aparelho para sempre. A 13.10 passou a separar os dois modos de falha do método de verificar propriedade, porque o segundo — gerador que nunca visita a região onde o invariante importa — não aparece quebrando o código.
 
 > **Alterações da 1.5.** A 13.6 ganhou o que a implementação da camada de sync mostrou faltar no pseudocódigo: marcador de `ultimo_sync` por tabela e não global, sob pena de perda silenciosa de linha; o push escrevendo de volta a linha devolvida pelo servidor, sem o que um relógio adiantado descarta a versão de verdade para sempre; uma operação pendente por registro em vez de fila acumulada; e as duas guardas do pull, pendente local e exclusão, que a 7.2 exigia sem dizer onde ficavam. Também ficou registrado que linha ilegível é contada e pulada, não propagada.
 
@@ -828,7 +830,19 @@ ultimo_sync.<tabela> = max(atualizado_em recebido)
 - **Registro com operação pendente no outbox não é sobrescrito pelo pull.** Ele tem alteração que o servidor ainda não viu, e aceitar a versão remota apagaria a edição de quem está com o aparelho na mão. O empate se resolve quando o push sobe e escreve de volta a linha do servidor
 - **`deletado_em` preenchido localmente vence**, independente do timestamp. Ressuscitar registro excluído é o pior resultado possível: o total do mês volta a contar algo que a pessoa já apagou
 
-**Linha que o mapper não consegue ler é contada e pulada, não propagada.** Coluna nova que este cliente ainda não conhece, ou `numeric` com escala inesperada, faria uma exceção travar a sincronização inteira para sempre, porque toda tentativa seguinte partiria do mesmo marcador e bateria na mesma linha. Uma linha faltando é ruim; o app parar de sincronizar é pior. Pular em silêncio também não serve: o resultado do pull carrega a contagem de ilegíveis, e a interface tem como dizer que algo não foi lido.
+**Linha que o mapper não consegue ler vai para a quarentena e é pulada, não propagada.** Coluna nova que este cliente ainda não conhece, ou `numeric` com escala inesperada, faria uma exceção travar a sincronização inteira para sempre, porque toda tentativa seguinte partiria do mesmo marcador e bateria na mesma linha. Uma linha faltando é ruim; o app parar de sincronizar é pior.
+
+Mas pular **e deixar o marcador passar por cima** troca um problema visível por um invisível, que é pior. Se a causa era um defeito de mapper corrigido depois, aquela linha fica ausente **neste aparelho para sempre**, porque o `ultimo_sync` já passou dela, enquanto aparece normalmente para quem sincronizou depois da correção. Dois aparelhos da mesma casa mostrando totais diferentes, sem nenhum sintoma que aponte a causa. Divergência silenciosa entre dispositivos é pior que erro visível.
+
+Daí a **quarentena**, uma tabela local com a linha bruta como ela chegou, a tabela de origem, o `atualizado_em` e a contagem de tentativas:
+
+- **Todo pull tenta reprocessar a quarentena antes de seguir.** É o que dá caminho de volta para a linha depois de uma correção de mapper, sem depender do marcador
+- **O que decide a saída da quarentena é voltar a ser legível, não ser aplicada.** Linha que passa pelo mapper e é recusada pela regra de conflito cumpriu seu ciclo; quarentena é sobre legibilidade, e conflito é outra decisão. Misturar as duas deixaria entrada presa para sempre
+- **Linha que chega legível substitui a entrada guardada dela**, que é o caso de alguém ter corrigido o dado no servidor
+- **Linha sem `id` utilizável é guardada sob uma impressão digital do conteúdo**, para que a mesma linha ruim não crie uma entrada nova a cada pull
+- **A quarentena não tem teto de tamanho.** Um limite protegeria contra crescimento local em troca de descartar exatamente a linha que o mecanismo existe para não perder
+
+O resultado do pull carrega quantas linhas foram recuperadas, quantas ficaram ilegíveis e o tamanho da quarentena, para a interface poder dizer que algo não foi lido em vez de a pessoa descobrir sozinha que um registro não aparece no outro aparelho.
 
 **Gatilhos de sincronização:** ao abrir o app, no evento `online`, após cada escrita local bem sucedida, e no `visibilitychange` quando a aba volta a ficar visível.
 
@@ -894,6 +908,15 @@ Não perseguir cobertura ampla de interface. O retorno está nos cálculos, na f
 #### Dois métodos que valem para as três camadas
 
 **Toda propriedade nova precisa ser vista reprovando antes de entrar.** Escreveu a propriedade, quebre de propósito o código que ela cobre, confirme que ela falha, desfaça. Propriedade que nunca foi vista reprovando não prova nada: ela pode estar afirmando algo trivialmente verdadeiro, medindo a coisa errada, ou nem chegando na asserção. É o mesmo raciocínio de conferir que o alarme dispara antes de confiar nele, e custa um minuto. As duas propriedades da âncora de intervalo foram verificadas assim, e a mensagem do commit registra com que números elas falharam na versão defeituosa.
+
+**São dois modos de falha diferentes, e o segundo é mais difícil de ver.** A verificação é a mesma; o que muda é a pergunta que ela responde.
+
+1. **Propriedade verde por engano.** Nunca foi vista reprovando, e pode estar afirmando algo trivial, medindo outra coisa ou nem alcançando a asserção. Aparece na hora em que se quebra o código: ela continua passando
+2. **Propriedade correta com gerador cego.** Ela reprova quando o código é quebrado, então parece boa, mas o gerador nunca visita a região onde o invariante importa — e a versão defeituosa que ela deveria pegar em produção passaria. Não aparece quebrando o código de qualquer jeito: aparece quando se pergunta *qual entrada tornaria este invariante falso, e o gerador chega nela?*
+
+O segundo modo apareceu duas vezes neste projeto, sempre pela mesma pergunta. Na 13.6, "o estado local converge para o do servidor" reprovava quando o push era quebrado, mas o gerador usava relógio local atrasado, o caso em que o pull conserta qualquer descuido; só com desvio de relógio sorteado a propriedade passou a cobrir o que dizia cobrir. E "nenhuma linha recebida desaparece sem rastro" reprovava com e sem o mecanismo que ela testa, porque o gerador produzia linha que o servidor nem devolvia — a propriedade estava errada, não o código.
+
+Então o método completo tem dois passos, não um: **quebre o código, e depois pergunte se o gerador alcança o caso difícil.** Quando a resposta for não, o conserto é no gerador, e vale registrar na mensagem do commit qual região ele passou a visitar.
 
 **Gerador plausível e gerador hostil respondem perguntas diferentes, e misturar os dois produz teste que mente.** Invariante de faixa — "consumo entre 1 e 50 km/L", "custo por km positivo" — só faz sentido sobre dado que um uso real produziria, e afirmar isso sobre entrada arbitrária seria falso. Invariante de robustez e de estrutura — "nada lança", "nunca duplica", "a soma das distâncias não passa da amplitude dos odômetros" — precisa exatamente do contrário: qualquer combinação que os limites do modelo permitam, incluindo as absurdas. Um gerador só não cobre as duas, e o que resolve é ter dois, cada um com o seu conjunto de afirmações.
 

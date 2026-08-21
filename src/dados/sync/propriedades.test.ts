@@ -261,6 +261,50 @@ describe('resposta hostil do servidor', () => {
     )
   })
 
+  it('nenhuma linha recebida desaparece sem rastro', async () => {
+    await fc.assert(
+      fc.asyncProperty(
+        fc.array(arbitrarioDeLinhaHostil, { maxLength: 12 }),
+        async (linhas) => {
+          await limparBaseLocal()
+          esquecerSync(TABELAS_ESPELHADAS)
+
+          const servidor = criarServidorFalso()
+          // `id` e `atualizado_em` fixos, e só eles: sem um `atualizado_em`
+          // ordenável a linha nem sairia do servidor, e a propriedade estaria
+          // afirmando algo sobre linha que nunca chegou. O resto do conteúdo
+          // continua hostil, que é o que o mapper precisa enfrentar.
+          const semeadas = linhas.map((linha, indice) => ({
+            ...linha,
+            id: `50000000-0000-4000-8000-${String(indice).padStart(12, '0')}`,
+            atualizado_em: '2026-08-20T12:00:00.000Z',
+          }))
+          servidor.semear('abastecimento', semeadas)
+
+          await puxar(servidor.cliente)
+
+          const noEspelho = new Set(
+            (await base.abastecimento.toArray()).map((linha) => linha.id),
+          )
+          const naQuarentena = new Set(
+            (await base.quarentena.toArray()).map((entrada) => entrada.id_da_linha),
+          )
+
+          // Base local vazia e outbox vazio: nenhuma regra de conflito pode
+          // recusar linha aqui. Então cada linha recebida tem que estar no
+          // espelho ou na quarentena. É esta a garantia que o marcador sozinho
+          // não dava: sem a quarentena, a linha ilegível simplesmente sumia e o
+          // marcador passava por cima dela para sempre.
+          for (const linha of semeadas) {
+            const id = String(linha.id)
+            expect(noEspelho.has(id) || naQuarentena.has(id), id).toBe(true)
+          }
+        },
+      ),
+      { numRuns: 60 },
+    )
+  })
+
   it('o espelho nunca guarda linha que o schema da 4.5 recusaria', async () => {
     await fc.assert(
       fc.asyncProperty(
