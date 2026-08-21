@@ -1,8 +1,10 @@
 # Garagem: App de Controle de Abastecimento
 
-**Versão:** 1.7
+**Versão:** 1.8
 **Data:** 21 de agosto de 2026
 **Status:** Definição fechada, pronta para implementação
+
+> **Alterações da 1.8.** As primeiras vindas do uso real, e quatro delas são a mesma classe de erro: decisão certa para a peça isolada e errada para o encaixe. A 5.9 passou o "Salvar como favorito?" para dentro do formulário de posto: a pergunta estava certa e o momento não, porque um diálogo depois do salvamento é uma segunda decisão empilhada numa ação encerrada (8.6). A 4.4 passou a dizer que posto arquivado sai do seletor e não sai do histórico, como a 5.8 já dizia para veículo. A 6.6 registrou que cadastrar veículo vive no cabeçalho da lista, porque a ausência disso deixou o segundo veículo da casa sem caminho. A 6.1 fixou Ajustes como quarta aba e entregou o canto superior do Início à exportação, porque a 6.8 tinha juntado exportação com configuração e o uso mostrou que uma é contextual ao mês na tela e a outra é rara e navegacional. A 8.5 deixou de mandar exibir `novo`: o token estava certo sozinho e a 6.4 o colava num molde escrito para percentual, produzindo "novo contra o mês anterior" — agora não há variação a exibir, como já era a regra da proporção. A 6.4 ganhou o mínimo de dois meses com gasto para o bloco de evolução, porque um ponto não tem mudança para mostrar, e passou a registrar o rótulo do maior mês, que era código sem lastro aqui. A 8.5 também ganhou a abreviação de três letras do eixo do gráfico, que ela afirmava não existir.
 
 > **Alterações da 1.7.** A 13.10 e o README registram que a verificação no Supabase real foi feita, com o que exatamente foi confirmado — ela deixou de ser pendência, e a ressalva continua valendo só para mudança futura de policy, trigger ou função. A 8.5 ganhou os dois formatos que a 6.4 e a 6.7 já exibiam sem ter onde estarem definidos: rótulo de mês e proporção do total.
 
@@ -175,6 +177,7 @@ A saída correta para um pedido de remoção definitiva não é apagar a linha, 
 - **Nenhuma constraint de unicidade de `apelido` no banco.** A duplicata do tipo "Shell Av Brasil" e "shell av brasil" é cosmética, e garanti-la no Postgres exigiria extensão `unaccent`, função wrapper immutable e coluna gerada. Complexidade desproporcional para quatro pessoas cadastrando posto
 - A prevenção fica no cliente, no momento da criação: normalizar o apelido digitado (minúsculas, sem acento, espaços colapsados) e comparar com os postos existentes da casa. Se houver semelhante, avisar "Já existe um posto com nome parecido: X. Usar esse?", com opção de criar mesmo assim
 - Se passar duplicata, o admin arquiva a errada
+- **Posto arquivado sai do seletor da 6.5 e não sai do resto.** Ele continua rotulando os abastecimentos antigos no histórico (6.7), no detalhe, no PDF (9.2) e continua disponível como filtro — é a mesma regra da 5.8 para veículo, pelo mesmo motivo: arquivar diz "não use mais", não "nunca existiu", e registro antigo sem nome de posto é dado perdido
 - **Insert liberado a qualquer membro da casa**, conforme 3.2 e 5.9: o membro cria posto novo durante o registro pela opção "Outro". Update e arquivamento restritos a admin. Se um membro digitar errado, o admin corrige
 - Criar posto exige conexão (7.4), portanto não passa pelo outbox
 
@@ -339,8 +342,8 @@ As duas regras precisam ser lidas juntas, e a primeira versão desta especifica�
 ### 5.9 Postos
 
 - A lista do seletor exibe primeiro os favoritos, depois os demais por frequência de uso
-- A opção "Outro" abre campo de texto livre
-- Ao salvar um abastecimento com posto novo, perguntar em um toque: "Salvar como favorito?"
+- A opção "Outro" abre campo de texto livre, e é o caminho pelo qual um membro cria posto (3.2)
+- **Favorito é um toggle dentro do próprio formulário de posto, no momento da criação.** A versão anterior desta regra pedia a pergunta "Salvar como favorito?" *depois* de salvar o abastecimento, e ela não sobrevive à 8.6: um segundo diálogo aparecendo em cima de um salvamento que a pessoa acabou de confirmar é uma segunda decisão empilhada numa ação que já terminou, e o caminho da 6.5 é abrir, digitar o valor e salvar. A pergunta é a mesma e o toque é um só; o que muda é que ela acontece enquanto a pessoa ainda está pensando no posto, e não depois de ela já ter ido embora
 - Após 3 usos, um posto não favorito recebe sugestão automática de promoção
 
 ### 5.10 Convite de membros
@@ -356,13 +359,17 @@ As duas regras precisam ser lidas juntas, e a primeira versão desta especifica�
 
 ### 6.1 Navegação
 
-Tab bar inferior fixa com 3 abas e um botão de ação central em destaque:
+Tab bar inferior fixa com 4 abas e um botão de ação central em destaque:
 
 ```
 [ Início ]   [ Veículos ]   ( + )   [ Histórico ]   [ Ajustes ]
 ```
 
-O botão `(+)` é visualmente elevado e sempre acessível com o polegar. Ajustes pode viver na tab bar ou no canto superior do Início, a critério do layout final.
+O botão `(+)` é visualmente elevado e sempre acessível com o polegar.
+
+**Ajustes é a quarta aba, não um botão no cabeçalho.** A versão anterior desta seção deixava a escolha "a critério do layout final", e ela foi exercida das duas formas: o canto superior do Início foi implementado primeiro e falhou por um motivo que só o uso mostra. Um rótulo de configuração ali fica encostado no seletor de mês, e quem abre o cabeçalho não está indo configurar coisa nenhuma — está querendo mandar aquele mês para o grupo. O rótulo escondia a única coisa que a folha fazia.
+
+**O canto superior do Início é da exportação (seção 9), e aparece só no Início.** Exportação é sobre o mês que está no seletor logo abaixo dela, então precisa estar perto dele. Em Veículos, Histórico e Ajustes não há mês na tela para o botão se referir, e por isso ele não é renderizado nessas abas. A divisão que orienta as duas decisões: **configuração é rara e navegacional, e por isso mora numa aba; exportação é frequente e contextual, e por isso mora no cabeçalho do que ela exporta.**
 
 ### 6.2 Login
 
@@ -378,12 +385,14 @@ Somente para quem não tem casa.
 3. Cadastro do primeiro veículo: apelido, tipo, cor, combustíveis aceitos
 4. Tela final com dica sobre instalar o app na tela inicial
 
+A dica do passo 4 também vive permanentemente em "Sobre", na 6.8. Este passo é a primeira vez que ela aparece, não a única: quem entra por convite não atravessa este fluxo.
+
 ### 6.4 Início (dashboard)
 
 Ordem vertical fixa:
 
 1. **Cabeçalho:** seletor de mês com setas para navegar. Mês corrente por padrão
-2. **Total do mês:** número grande e dominante, em reais. Abaixo, em texto pequeno: "N abastecimentos" e a variação percentual contra o mês anterior
+2. **Total do mês:** número grande e dominante, em reais. Abaixo, em texto pequeno: "N abastecimentos" e a variação percentual contra o mês anterior, **esta apenas quando a 8.5 devolver valor** — sem mês anterior com gasto a cláusula inteira sai, e sobra só a contagem
 3. **Quebra por veículo:** lista de cards, um por veículo com gasto no período, ordenada por valor decrescente. Cada card exibe:
    - Barra vertical fina na cor do veículo, à esquerda
    - Apelido
@@ -392,11 +401,17 @@ Ordem vertical fixa:
    - `R$/km` em texto discreto, **apenas quando a 5.4 devolver valor**
 4. **Quebra por pessoa:** lista compacta com nome e valor pago no período
 5. **Últimos abastecimentos:** 5 registros mais recentes, com link "Ver tudo" para o Histórico
-6. **Evolução:** gráfico de barras dos últimos 6 meses, total da casa
+6. **Evolução:** gráfico de barras dos últimos 6 meses, total da casa. Abaixo do gráfico, o valor do maior mês da série, em texto discreto. **O bloco aparece apenas com dois ou mais meses com gasto na janela**
+
+**O mínimo de dois meses é o que faz o bloco significar alguma coisa.** Evolução é uma afirmação sobre mudança, e um ponto não tem mudança para mostrar: com um mês só, o gráfico é uma barra isolada entre cinco vazias e o rótulo do maior mês repete o número que a barra já é. Não é um caso degenerado a ser tolerado, é um bloco sem conteúdo, e a 8.6 pede que estado sem conteúdo não ocupe espaço.
+
+**O rótulo do maior mês existe porque o gráfico não desenha eixo.** Sem ele as alturas são comparáveis entre si e ilegíveis em valor absoluto, e um eixo vertical num gráfico desta altura custaria mais espaço do que informa. Um número basta para dar escala ao resto — e é por isso que ele também não sobrevive ao caso de um mês, onde não há resto.
+
+Vale para os dois lugares que exibem o bloco, o dashboard e o detalhe do veículo (6.6).
 
 **Estado vazio:** se não houver abastecimentos no mês, substituir os blocos 2 a 5 por uma mensagem única com o botão de registrar.
 
-**Quem decide se a métrica aparece é o domínio, não a tela.** Consumo (5.3) e custo por km (5.4) devolvem `null` quando não há dado suficiente, e o único teste que a tela faz é esse: se veio `null`, o bloco não é renderizado. A tela não conta registros, não compara odômetros e não verifica se o resultado é zero — essas condições estão na 5.3 e na 5.4 e ficam em um lugar só. Regra de negócio escrita em dois lugares diverge com o tempo, e a que mora na tela é a que ninguém testa.
+**Quem decide se a métrica aparece é o domínio, não a tela.** Consumo (5.3), custo por km (5.4) e a variação contra o mês anterior (8.5) devolvem `null` quando não há dado suficiente, e o único teste que a tela faz é esse: se veio `null`, o bloco não é renderizado. A tela não conta registros, não compara odômetros, não verifica se o mês anterior teve gasto e não verifica se o resultado é zero — essas condições estão na 5.3, na 5.4 e na 8.5, e ficam em um lugar só. Regra de negócio escrita em dois lugares diverge com o tempo, e a que mora na tela é a que ninguém testa.
 
 ### 6.5 Novo abastecimento
 
@@ -428,6 +443,8 @@ O caso comum precisa ser: abrir, digitar o valor, salvar. Três toques.
 
 **Lista:** um card por veículo ativo, com cor, apelido, gasto do mês corrente e o consumo médio quando a 5.3 devolver valor. Veículos arquivados ficam atrás de um filtro.
 
+**A ação de cadastrar veículo vive no cabeçalho desta lista, para admin (3.1).** Está escrito porque a ausência disso custou um defeito: a primeira implementação só ofereceu o botão no estado vazio da lista, e o segundo veículo da casa ficou impossível de cadastrar — o único caminho existente era o passo 3 da 6.3, que roda uma vez e nunca mais. Quem entrou por convite não tinha caminho nenhum. **Ação que só existe no onboarding não existe:** o onboarding é atravessado por uma pessoa, uma vez, e tudo que ele oferece precisa ter um segundo lugar no app permanente.
+
 **Detalhe do veículo:**
 - Cabeçalho com apelido, cor, marca, modelo, placa
 - Gasto do mês, gasto total acumulado
@@ -446,11 +463,18 @@ O caso comum precisa ser: abrir, digitar o valor, salvar. Três toques.
 
 ### 6.8 Ajustes
 
+Quarta aba da 6.1.
+
 - Perfil (nome editável, foto, e-mail)
 - Membros da casa, com convite e remoção para admin
 - Gerenciamento de postos
-- Exportação (seção 9)
-- Sobre e sair
+- Sobre e sair, incluindo a dica de instalação da 6.3 passo 4
+
+**Exportação saiu desta lista e foi para o cabeçalho do Início.** Ela estava aqui porque exportar parecia coisa de ajustes, e o uso mostrou que não é: o resumo e o PDF são do mês que está no seletor do dashboard, e configuração é o que se faz uma vez e não se procura de novo. O motivo e a divisão estão na 6.1.
+
+**A dica de instalação precisa de um lugar permanente, e é aqui.** Na 6.3 ela é o passo 4, que só quem cria a casa atravessa. Quem entra por convite nunca passa por lá, e o critério de aceite 13 é o app instalável — uma tela que aparece uma vez não sustenta um critério que vale para todo mundo da casa.
+
+**Foto é exibição, não edição.** `foto_url` vem do Google (4.2), e trocar a foto exigiria armazenamento de arquivo, que a 13.2 não tem na stack. Isso é mudança de arquitetura e não de tela, e a 10 não excluiu o assunto — então fica registrado como estreitamento consciente desta lista, e não resolvido por invenção.
 
 ---
 
@@ -548,9 +572,9 @@ Suportar tema claro e escuro seguindo a preferência do sistema, com alternânci
 - Odômetro: separador de milhar, sufixo ` km`
 - Consumo: 1 casa, sufixo ` km/L`
 - Custo por km: 2 casas, formato `R$ 0,84/km`. Menos casas que o preço por litro de propósito: o preço por litro é um valor lido na bomba e conferido no cupom, o custo por km é uma média que muda a cada registro, e a terceira casa dele seria precisão falsa. A unidade interna continua em milirreais por km, para que o arredondamento aconteça só na exibição
-- Rótulo de mês: `agosto de 2026`, no seletor do dashboard (6.4) e no cabeçalho de grupo do histórico (6.7). É a data em detalhe desta mesma lista sem o dia, e não um terceiro formato. A forma abreviada `agosto/2026` existe só no resumo do WhatsApp (9.1), onde a linha precisa ser curta
+- Rótulo de mês: `agosto de 2026`, no seletor do dashboard (6.4) e no cabeçalho de grupo do histórico (6.7). É a data em detalhe desta mesma lista sem o dia, e não um terceiro formato. A forma abreviada `agosto/2026` existe só no resumo do WhatsApp (9.1), onde a linha precisa ser curta. E a abreviação de três letras, `ago`, existe só no eixo do gráfico de evolução (6.4, bloco 6), onde o rótulo tem a largura de uma barra e nada mais caberia
 - Proporção do total: `42%`, sem casa decimal e sem sinal, como no exemplo da 9.1 — `Civic do pai: R$ 520,00 (42%)`. Usada no card de veículo do dashboard (6.4) e na exportação. Não leva sinal porque a parte nunca é negativa nem maior que o todo, o que a distingue da variação entre meses abaixo. Total zero não produz percentual: não é `0%`, é ausência de número, e o bloco que o exibiria não tem o que exibir
-- Variação percentual entre meses: sem casa decimal e com sinal sempre explícito, `+12%` ou `-8%`. Quando o mês anterior não teve gasto, exibir `novo` em vez de percentual, porque variação contra zero não é número. Quando a variação arredondar para zero, exibir `0%` sem sinal: `+0%` e `-0%` parecem defeito
+- Variação percentual entre meses: sem casa decimal e com sinal sempre explícito, `+12%` ou `-8%`. Quando a variação arredondar para zero, exibir `0%` sem sinal: `+0%` e `-0%` parecem defeito. Quando os dois meses não tiveram gasto, também `0%`: não houve variação, e chamar de novidade um mês vazio seria mentir. E **quando o mês anterior não teve gasto e o atual teve, não há variação a exibir** — variação contra zero não é número, então não é `0%` nem palavra nenhuma, é ausência de número, e a cláusula que a exibiria não tem o que exibir. Vale a mesma regra da proporção acima, pelo mesmo motivo. A versão anterior desta linha mandava exibir `novo`, e o token estava certo isolado: o que não funcionou foi a composição, porque a 6.4 o substitui num molde escrito para percentual e o resultado lido em uso foi "novo contra o mês anterior". Substantivo onde a frase esperava número
 - Data em listas: `12 ago`. Data em detalhe: `12 de agosto de 2026`
 
 ### 8.6 Regras de interação
@@ -891,6 +915,7 @@ src/
     posto/
     dashboard/
     ajustes/
+    exportacao/
   dominio/        funções puras de cálculo, schemas Zod
   dados/
     dexie.ts      definição da base local
