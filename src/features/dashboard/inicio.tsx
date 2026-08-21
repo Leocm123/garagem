@@ -71,6 +71,11 @@ export function Inicio({
   const totalAnterior = somarValores(doMesAnterior)
   const vazio = doMes.length === 0
 
+  // `null` quando o mês anterior não teve gasto (8.5). A tela não verifica o
+  // mês anterior: quem decide é o domínio, e o único teste feito aqui é o
+  // `null` — como para consumo e custo por km.
+  const variacao = formatarVariacaoMensal(total, totalAnterior)
+
   return (
     <div className="flex flex-col gap-8">
       {/* 1. Cabeçalho: seletor de mês, mês corrente por padrão. */}
@@ -115,8 +120,7 @@ export function Inicio({
             </p>
             <p className="mt-1 text-sm text-muted-foreground tabular-nums">
               {doMes.length} {doMes.length === 1 ? 'abastecimento' : 'abastecimentos'}
-              {' · '}
-              {formatarVariacaoMensal(total, totalAnterior)} contra o mês anterior
+              {variacao !== null && ` · ${variacao} contra o mês anterior`}
             </p>
           </section>
 

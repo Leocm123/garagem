@@ -153,22 +153,32 @@ export function formatarCustoPorKm(valor: MilirreaisPorKm): string {
 
 /**
  * A variação contra o mês anterior do cabeçalho do dashboard (6.4), no formato
- * da 8.5: `+12%`, `-8%`, `0%` ou `novo`.
+ * da 8.5: `+12%`, `-8%`, `0%` ou ausência.
  *
- * Recebe os dois totais em vez de um percentual já calculado porque a regra do
- * `novo` depende do par: variação contra zero não é número, e é o mês anterior
+ * Recebe os dois totais em vez de um percentual já calculado porque a decisão
+ * de haver ou não variação depende do par, e não do resultado: é o mês anterior
  * vazio que decide. Deixar o cálculo do lado de fora seria deixar essa decisão
- * para cada tela que exibir o número.
+ * para cada tela que exibir o número, e a 6.4 é explícita em que quem decide se
+ * a métrica aparece é o domínio.
  *
  * Casos, na ordem em que são resolvidos:
  *
- * - mês anterior sem gasto e mês atual com gasto → `novo`
- * - os dois sem gasto → `0%`. Não houve variação, e chamar de "novo" um mês
+ * - mês anterior sem gasto e mês atual com gasto → `null`. Variação contra zero
+ *   não é número, então não há o que exibir: nem percentual, nem palavra. É a
+ *   mesma forma de `formatarProporcao` com total zero, pelo mesmo motivo
+ * - os dois sem gasto → `0%`. Não houve variação, e chamar de novidade um mês
  *   vazio seria mentir. Na prática a 6.4 nem chega aqui, porque o estado vazio
  *   substitui o bloco inteiro
  * - variação que arredonda para zero → `0%`, sem sinal, inclusive quando o
  *   valor exato era negativo. `-0%` parece defeito de software
  * - o resto → percentual inteiro com sinal explícito
+ *
+ * **O primeiro caso devolvia a palavra `novo` até a 1.8, e o token estava certo
+ * isolado.** O que não funcionou foi a composição: a 6.4 substitui esta saída
+ * num molde escrito para percentual, e o resultado lido em uso foi "novo contra
+ * o mês anterior" — substantivo onde a frase esperava número. `null` resolve na
+ * origem, porque obriga a tela a omitir a cláusula inteira em vez de montar uma
+ * frase em volta de um valor que não é percentual.
  *
  * O arredondamento é o do domínio, meio para longe do zero, aplicado sobre o
  * percentual inteiro. Nada de casa decimal: a 6.4 pede texto pequeno ao lado
@@ -177,11 +187,11 @@ export function formatarCustoPorKm(valor: MilirreaisPorKm): string {
 export function formatarVariacaoMensal(
   atual: Centavos,
   anterior: Centavos,
-): string {
+): string | null {
   garantirInteiroSeguro(atual, 'total do mês atual')
   garantirInteiroSeguro(anterior, 'total do mês anterior')
 
-  if (anterior === 0) return atual === 0 ? '0%' : 'novo'
+  if (anterior === 0) return atual === 0 ? '0%' : null
 
   const percentual = dividirArredondando((atual - anterior) * 100, anterior)
   if (percentual === 0) return '0%'

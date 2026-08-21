@@ -118,14 +118,23 @@ describe('formatarVariacaoMensal', () => {
     expect(formatarVariacaoMensal(93_500, 100_000)).toBe('-7%')
   })
 
-  it('diz "novo" quando o mês anterior não teve gasto', () => {
-    expect(formatarVariacaoMensal(103_361, 0)).toBe('novo')
+  // 8.5: variação contra zero não é número, então não há o que exibir. Até a
+  // 1.8 isto devolvia a palavra `novo`, e a 6.4 a colava num molde escrito para
+  // percentual, produzindo "novo contra o mês anterior".
+  it('não devolve variação quando o mês anterior não teve gasto', () => {
+    expect(formatarVariacaoMensal(103_361, 0)).toBeNull()
+    expect(formatarVariacaoMensal(1, 0)).toBeNull()
   })
 
   it('não usa sinal quando a variação arredonda para zero', () => {
     expect(formatarVariacaoMensal(100_000, 100_000)).toBe('0%')
     expect(formatarVariacaoMensal(99_800, 100_000)).toBe('0%')
     expect(formatarVariacaoMensal(100_200, 100_000)).toBe('0%')
+  })
+
+  // Os dois meses vazios não são ausência de variação, são variação nenhuma:
+  // `0%`. É o caso que distingue "não houve gasto" de "não houve comparação".
+  it('dá 0% quando os dois meses não tiveram gasto', () => {
     expect(formatarVariacaoMensal(0, 0)).toBe('0%')
   })
 })
