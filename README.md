@@ -20,7 +20,13 @@ npm run dev
 | `npm run dev` | servidor de desenvolvimento |
 | `npm run build` | typecheck e build de produção |
 | `npm run lint` | oxlint |
+| `npm test` | Vitest: domínio, sync e as propriedades com fast-check |
 | `npm run test:sql` | aplica as migrations num Postgres em WASM e testa policies e triggers |
+| `npm run test:e2e` | Playwright no fluxo offline, contra o build de produção |
+
+As três camadas e o que cada uma cobre estão na 13.10. O critério de aceite 4 —
+registrar offline, reconectar, sincronizar sem duplicar — é o único verificado
+também **à mão**, e a 13.10 tem o procedimento escrito para ser repetível.
 
 ## Configurar o Supabase
 

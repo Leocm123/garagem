@@ -637,6 +637,14 @@ A v1 está pronta quando todas as afirmações abaixo forem verdadeiras:
 13. O app é instalável na tela inicial e abre sem barra de navegador
 14. Todos os valores monetários alinham em coluna no histórico
 
+### Estado: os 14 aprovados
+
+Fechado em 21 de agosto de 2026, contra o projeto Supabase de verdade, com OAuth do Google e uso confirmado no celular.
+
+O critério **4** foi o último, e é o único que merece nota. Ele está verificado em três camadas — unidade e propriedade na camada de sync, o fluxo ponta a ponta no Playwright, e o procedimento manual no aparelho instalado. A 13.10 tem o detalhe das três, o procedimento manual escrito para ser repetível, e o registro de por que o teste automatizado ficou um tempo marcado como `fixme`: havia um defeito de verdade nos gatilhos da 13.6 embaixo do marcador, e ele foi consertado.
+
+O critério **9** é o único cuja evidência é de camada diferente das outras: quem pode editar o quê é regra de RLS (13.1), então ela é verificada no harness SQL sobre PGlite, com a ressalva da 13.10 sobre esse harness não ser idêntico ao Supabase valendo integralmente.
+
 ---
 
 ## 13. Arquitetura técnica
@@ -919,18 +927,89 @@ Isso encerra a pendência de "conferir no projeto de verdade" para o schema, as 
 
 Não perseguir cobertura ampla de interface. O retorno está nos cálculos, na fronteira de segurança e no sync.
 
-#### Dois métodos que valem para as três camadas
+#### O critério de aceite 4 é verificado em três camadas
+
+Ele tem tratamento próprio aqui porque é o único comportamento do projeto em que uma falha significa dado errado no bolso de quatro pessoas em vez de tela feia — e porque a história de como ele foi verificado é a parte mais instrutiva do projeto.
+
+**Camada de unidade e de propriedade, em `src/dados/sync/`.** `sync.test.ts` exercita `empurrar` e `puxar` contra o servidor em memória do `servidor-falso.ts`, e `propriedades.test.ts` sustenta as afirmações que valem para qualquer entrada — "drenar o outbox nunca duplica registro" e "nenhuma resposta do servidor faz o pull lançar" — sobre roteiros sorteados de operação com queda de conexão e desvio de relógio.
+
+`gatilhos.test.ts` cobre o **compositor**, e ele existe porque a ausência dele custou um defeito. As duas outras exercitam `empurrar` e `puxar` diretamente, o que é o certo para o algoritmo e deixa de fora exatamente o pedaço que decide *quando* eles rodam. Ver a lição abaixo.
+
+**Camada ponta a ponta, em `testes-e2e/sync-offline.spec.ts`.** Dois cenários, e a divisão entre eles não é arbitrária: é a limitação do Playwright descrita a seguir.
+
+**Camada manual, no aparelho de verdade.** Nenhuma das duas anteriores prova que o app instalado na tela inicial de um celular de verdade, com modo avião de verdade e um projeto Supabase de verdade, faz a coisa certa. O procedimento está escrito abaixo para ser repetível.
+
+#### A limitação do Playwright com service worker
+
+**O Playwright não intercepta requisição de página controlada por service worker.** Enquanto o service worker está no comando, o `fetch` do app não passa pelo `context.route`: ele vai para a rede de verdade, e o push falha contra o host de teste, que não existe.
+
+A consequência é estrutural e não tem contorno honesto: **um único teste não consegue observar as duas metades do critério 4 ao mesmo tempo.** Ou o service worker está ativo, e aí o app abre sem rede mas o servidor em memória fica inalcançável; ou está bloqueado, e aí o servidor em memória responde mas não há service worker para servir a abertura offline.
+
+Então o arquivo tem dois blocos, cada um no contexto em que o seu assunto é observável:
+
+- **`drenar a fila ao voltar a conexão`**, com `serviceWorkers: 'block'`. O assunto é o app falando com o servidor, e o service worker não participa dessa decisão
+- **`abrir sem rede depois de instalado`**, com service worker ativo. O assunto é ele
+
+Isso é **cobertura completa em duas metades**, não uma lacuna. Não há pendência aberta aqui, e não vale gastar sessão futura tentando unir os dois: desligar a rede pelo CDP em vez de por rota não resolve, porque o problema não é como a rede cai — é que o servidor em memória vive numa camada que o service worker contorna.
+
+#### A lição que o `fixme` deixou
+
+O teste de drenagem passou um tempo marcado como `fixme`, com a hipótese registrada de que a falha era limitação do harness. **Não era.** Era defeito de verdade na 13.6, e o marcador estava escondendo ele.
+
+`sincronizar` deduplicava chamada concorrente devolvendo a promessa em andamento e **descartando** o gatilho. Só que uma sincronização que já passou pelo push não responde por um gatilho que chegou depois disso: o caso real é o posto com sinal ruim, em que salvar dispara o push otimista, o push tropeça na rede, e o sinal volta um segundo depois — com o evento `online` caindo numa sincronização que ainda está rodando mas cuja única tentativa de push já falhou. O gatilho era descartado, nada mais tentava, e o registro ficava pendente até alguém reabrir o app. Sem erro, sem sintoma. O conserto está descrito em `sync/index.ts`.
+
+Três coisas valem mais que o conserto:
+
+1. **A asserção de ausência era vácua, e foi ela que jogou o diagnóstico no lugar errado.** `toHaveCount(0)` logo depois de `page.reload()` passa na hora, porque a lista ainda não desenhou. É o terceiro modo de falha do método, e a regra da âncora está com ele
+2. **O `reload` mascarava o gatilho de verdade.** Reabrir é um dos quatro gatilhos da 13.6 e drenava a fila, então o teste "funcionava por outro caminho" e o `online` quebrado ficava invisível. Quando um teste tem mais de um caminho para o mesmo efeito, ele precisa exercitar **o caminho que ele diz exercitar**, sozinho
+3. **A verificação manual bem sucedida não é prova de que o automatizado está errado.** É o caso registrado adiante, em "manual verde e automatizado vermelho"
+
+**Verificação manual no aparelho, feita em 21 de agosto de 2026** e escrita para ser repetível:
+
+1. Abrir o app pelo ícone na tela inicial, não pelo navegador. É o que garante que se está testando o app instalado, com service worker no comando
+2. Ativar o modo avião
+3. Registrar um abastecimento pelo fluxo da 6.5
+4. Conferir que ele aparece na lista **na hora**, com o indicador de pendente da 7.3
+5. Desativar o modo avião e **não tocar em nada**. Não reabrir, não trocar de aba, não puxar para atualizar: o gatilho em teste é o evento `online`, e qualquer um dos outros três da 13.6 mascara o resultado
+6. Conferir que o indicador de pendente some sozinho
+7. Conferir no Table Editor do Supabase que a linha chegou, **uma vez só**
+
+O passo 5 é o que dá valor ao procedimento, e é o passo que a leitura descuidada corta.
+
+Isso encerra o critério 4. O que continua valendo é a mesma parte prospectiva da ressalva do harness SQL: mexer na camada de sync pede rodar as três camadas de novo, porque cada uma vê um modo de falha que as outras duas não veem.
+
+#### Três métodos que valem para as três camadas
 
 **Toda propriedade nova precisa ser vista reprovando antes de entrar.** Escreveu a propriedade, quebre de propósito o código que ela cobre, confirme que ela falha, desfaça. Propriedade que nunca foi vista reprovando não prova nada: ela pode estar afirmando algo trivialmente verdadeiro, medindo a coisa errada, ou nem chegando na asserção. É o mesmo raciocínio de conferir que o alarme dispara antes de confiar nele, e custa um minuto. As duas propriedades da âncora de intervalo foram verificadas assim, e a mensagem do commit registra com que números elas falharam na versão defeituosa.
 
-**São dois modos de falha diferentes, e o segundo é mais difícil de ver.** A verificação é a mesma; o que muda é a pergunta que ela responde.
+**São três modos de falha diferentes, e cada um é mais difícil de ver que o anterior.** A verificação é parecida; o que muda é a pergunta que ela responde.
 
 1. **Propriedade verde por engano.** Nunca foi vista reprovando, e pode estar afirmando algo trivial, medindo outra coisa ou nem alcançando a asserção. Aparece na hora em que se quebra o código: ela continua passando
 2. **Propriedade correta com gerador cego.** Ela reprova quando o código é quebrado, então parece boa, mas o gerador nunca visita a região onde o invariante importa — e a versão defeituosa que ela deveria pegar em produção passaria. Não aparece quebrando o código de qualquer jeito: aparece quando se pergunta *qual entrada tornaria este invariante falso, e o gerador chega nela?*
+3. **Asserção que passa por chegar cedo demais.** Ela mede a coisa certa, sobre o dado certo, e passa porque foi avaliada num instante em que a resposta certa ainda não existia. Não aparece quebrando o código nem consertando o gerador: aparece quando se pergunta *o que prova que o momento de medir chegou?*
 
 O segundo modo apareceu duas vezes neste projeto, sempre pela mesma pergunta. Na 13.6, "o estado local converge para o do servidor" reprovava quando o push era quebrado, mas o gerador usava relógio local atrasado, o caso em que o pull conserta qualquer descuido; só com desvio de relógio sorteado a propriedade passou a cobrir o que dizia cobrir. E "nenhuma linha recebida desaparece sem rastro" reprovava com e sem o mecanismo que ela testa, porque o gerador produzia linha que o servidor nem devolvia — a propriedade estava errada, não o código.
 
-Então o método completo tem dois passos, não um: **quebre o código, e depois pergunte se o gerador alcança o caso difícil.** Quando a resposta for não, o conserto é no gerador, e vale registrar na mensagem do commit qual região ele passou a visitar.
+O terceiro apareceu uma vez, e custou uma sessão inteira. No teste ponta a ponta do critério 4, um `toHaveCount(0)` sobre o indicador de pendente rodava logo depois de `page.reload()` e passava **porque a lista ainda não tinha desenhado**. Zero elementos era verdade, e era verdade pelo motivo errado. O teste seguia para conferir o servidor antes de qualquer push ter rodado, a falha aparecia num ponto que não era o do problema, e o diagnóstico foi para o lugar errado — "o push não reencontra a operação na fila" — quando o defeito real estava no descarte de gatilho da 13.6.
+
+**Asserção de ausência precisa de âncora que prove que o momento certo chegou.** Contar zero é o resultado que uma página vazia dá de graça, então ela nunca se sustenta sozinha. A âncora pode ser esperar por presença antes — a navegação apareceu, a linha desenhou — ou não navegar: a versão consertada afirma a ausência na mesma página em que o indicador estava visível uma linha acima, e aí zero só pode significar que ele sumiu. A regra vale para toda asserção negativa, em qualquer camada: `toHaveCount(0)`, `not.toBeVisible`, lista vazia, `deletado_em` nulo.
+
+Então o método completo tem três passos: **quebre o código; pergunte se o gerador alcança o caso difícil; e pergunte o que ancora o instante da medição.** Quando a resposta do segundo for não, o conserto é no gerador, e vale registrar na mensagem do commit qual região ele passou a visitar. Quando a do terceiro for "nada", a asserção não vale nada ainda.
+
+#### Manual verde e automatizado vermelho: o automatizado estava certo
+
+Vale registrar como caso, porque a intuição empurra para o lado errado e neste projeto ela empurrou.
+
+O critério 4 foi verificado à mão no celular, com modo avião de verdade e o Supabase de verdade, e **passou**. O teste ponta a ponta do mesmo critério **falhava**. A conclusão natural — e a que ficou registrada por uma sessão — foi que o app estava correto e o harness era limitado. Estava invertida: o defeito era real, e era o automatizado que o estava mostrando.
+
+A razão é que o cenário do defeito **não é reproduzível à mão**. Ele exige que o gatilho `online` chegue depois de o push ter falhado por rede e antes de aquela sincronização terminar — uma janela de milissegundos. No celular, desativar o modo avião leva segundos, e nesse tempo a sincronização do salvamento já encerrou: o gatilho encontra o caminho livre e funciona. O harness produz a sobreposição de graça, porque ali as duas coisas acontecem no mesmo instante.
+
+A lição não é que o manual valha menos. É que **as camadas não são redundantes, são complementares**, e por isso divergência entre elas é informação e não ruído:
+
+- o manual vê o que só existe no aparelho de verdade — service worker no comando, ícone na tela inicial, rede de celular, RLS e triggers reais
+- o automatizado vê o que só existe sob controle de tempo — a ordem exata dos gatilhos, a janela estreita, o relógio adiantado
+
+**Quando as duas discordam, a pergunta certa não é qual acreditar, é qual condição uma delas alcança que a outra não alcança.** Foi essa pergunta que achou o defeito, e nenhuma quantidade de repetição manual teria achado.
 
 **Gerador plausível e gerador hostil respondem perguntas diferentes, e misturar os dois produz teste que mente.** Invariante de faixa — "consumo entre 1 e 50 km/L", "custo por km positivo" — só faz sentido sobre dado que um uso real produziria, e afirmar isso sobre entrada arbitrária seria falso. Invariante de robustez e de estrutura — "nada lança", "nunca duplica", "a soma das distâncias não passa da amplitude dos odômetros" — precisa exatamente do contrário: qualquer combinação que os limites do modelo permitam, incluindo as absurdas. Um gerador só não cobre as duas, e o que resolve é ter dois, cada um com o seu conjunto de afirmações.
 
