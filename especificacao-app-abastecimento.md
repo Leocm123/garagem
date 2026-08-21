@@ -1,8 +1,10 @@
 # Garagem: App de Controle de Abastecimento
 
-**Versão:** 1.3
+**Versão:** 1.4
 **Data:** 20 de agosto de 2026
 **Status:** Definição fechada, pronta para implementação
+
+> **Alterações da 1.4.** A 13.10 ganhou os dois métodos de teste que a fase 1 mostrou valerem para as três camadas: propriedade nova precisa ser vista reprovando antes de entrar, e gerador plausível e gerador hostil respondem perguntas diferentes. A 6.4 e a 6.6 deixaram de reescrever a condição de exibição das métricas: quem decide é o domínio devolvendo `null`, e o único teste da tela é esse.
 
 > **Alterações da 1.3.** A 5.3 ganhou a regra de âncora do intervalo, que estava implícita e por isso foi implementada errado da primeira vez: cheio regressivo não fecha intervalo **e não vira âncora**, enquanto intervalo descartado por falta de litros continua re-ancorando. A 5.5 passou a dizer que odômetro regressivo é aceito mas afeta o cálculo de consumo, com referência cruzada para a 5.3 — as duas regras estavam escritas sem se enxergar, e foi essa lacuna que gerou o defeito. A 5.3 e a 5.4 também passaram a dizer que resultado que arredonda para zero é ausência de dado, não medição.
 
@@ -381,12 +383,14 @@ Ordem vertical fixa:
    - Apelido
    - Valor absoluto em destaque
    - Percentual do total
-   - `R$/km` em texto discreto, **apenas se** houver dados suficientes (regra 5.4)
+   - `R$/km` em texto discreto, **apenas quando a 5.4 devolver valor**
 4. **Quebra por pessoa:** lista compacta com nome e valor pago no período
 5. **Últimos abastecimentos:** 5 registros mais recentes, com link "Ver tudo" para o Histórico
 6. **Evolução:** gráfico de barras dos últimos 6 meses, total da casa
 
 **Estado vazio:** se não houver abastecimentos no mês, substituir os blocos 2 a 5 por uma mensagem única com o botão de registrar.
+
+**Quem decide se a métrica aparece é o domínio, não a tela.** Consumo (5.3) e custo por km (5.4) devolvem `null` quando não há dado suficiente, e o único teste que a tela faz é esse: se veio `null`, o bloco não é renderizado. A tela não conta registros, não compara odômetros e não verifica se o resultado é zero — essas condições estão na 5.3 e na 5.4 e ficam em um lugar só. Regra de negócio escrita em dois lugares diverge com o tempo, e a que mora na tela é a que ninguém testa.
 
 ### 6.5 Novo abastecimento
 
@@ -416,12 +420,12 @@ O caso comum precisa ser: abrir, digitar o valor, salvar. Três toques.
 
 ### 6.6 Veículos
 
-**Lista:** um card por veículo ativo, com cor, apelido, gasto do mês corrente e consumo médio quando disponível. Veículos arquivados ficam atrás de um filtro.
+**Lista:** um card por veículo ativo, com cor, apelido, gasto do mês corrente e o consumo médio quando a 5.3 devolver valor. Veículos arquivados ficam atrás de um filtro.
 
 **Detalhe do veículo:**
 - Cabeçalho com apelido, cor, marca, modelo, placa
 - Gasto do mês, gasto total acumulado
-- Consumo médio e custo por km, com o aviso de aproximação quando houver parciais
+- Consumo médio e custo por km, cada um exibido só quando a métrica vier preenchida, como na 6.4. O consumo vem acompanhado do próprio flag de aproximação, e o aviso é obrigatório quando o flag estiver ligado
 - Gráfico de evolução mensal do veículo
 - Histórico filtrado desse veículo
 - Ações: editar, arquivar
@@ -860,6 +864,8 @@ Três camadas, cada uma cobrindo um risco diferente:
 
 **1. Vitest nas funções puras de `dominio/`.** Consumo médio com parciais no meio, derivação de preço, formatação monetária e validação de odômetro são os alvos de maior valor.
 
+Exemplo escolhido a dedo não é suficiente nesta camada, e isso não é opinião: o defeito da âncora de intervalo da 5.3 atravessou 132 verificações de exemplo sem ser notado e apareceu no primeiro caso que não foi escolhido por nós. Exemplo prova que um caso funciona; propriedade prova que uma afirmação vale para o conjunto. As duas convivem, com `fast-check` para a segunda.
+
 **2. Harness SQL sobre PGlite para migrations, policies e triggers.** Em `supabase/tests/`, rodando com `npm run test:sql`. Aplica um stub do que o Supabase fornece (`auth.users`, `auth.uid()`, os roles `anon` e `authenticated`), aplica as migrations na ordem e exercita as regras como usuário de verdade, via `set role` mais o claim da requisição.
 
 Esta camada existe porque, pela 13.1, a RLS é a **única** fronteira de segurança do app. Não há backend, e o que mora só no JavaScript é contornável pelo devtools. Fronteira de segurança sem teste de regressão quebra em silêncio quando alguém mexe numa policy meses depois. O harness cobre pelo menos: as duas portas de entrada da 13.4, o ciclo de vida do convite, quem escreve o quê em cada tabela, os triggers de imutabilidade e coerência, a regra 3.3 do último admin, o soft delete e a idempotência do upsert por `id`. Também verifica a estrutura: RLS habilitada em toda tabela, nenhuma policy de delete, e todo índice com nome na convenção do projeto.
@@ -869,6 +875,14 @@ Esta camada existe porque, pela 13.1, a RLS é a **única** fronteira de seguran
 **3. Playwright em um único fluxo crítico:** registrar offline, voltar a ficar online, confirmar que sincronizou sem duplicar.
 
 Não perseguir cobertura ampla de interface. O retorno está nos cálculos, na fronteira de segurança e no sync.
+
+#### Dois métodos que valem para as três camadas
+
+**Toda propriedade nova precisa ser vista reprovando antes de entrar.** Escreveu a propriedade, quebre de propósito o código que ela cobre, confirme que ela falha, desfaça. Propriedade que nunca foi vista reprovando não prova nada: ela pode estar afirmando algo trivialmente verdadeiro, medindo a coisa errada, ou nem chegando na asserção. É o mesmo raciocínio de conferir que o alarme dispara antes de confiar nele, e custa um minuto. As duas propriedades da âncora de intervalo foram verificadas assim, e a mensagem do commit registra com que números elas falharam na versão defeituosa.
+
+**Gerador plausível e gerador hostil respondem perguntas diferentes, e misturar os dois produz teste que mente.** Invariante de faixa — "consumo entre 1 e 50 km/L", "custo por km positivo" — só faz sentido sobre dado que um uso real produziria, e afirmar isso sobre entrada arbitrária seria falso. Invariante de robustez e de estrutura — "nada lança", "nunca duplica", "a soma das distâncias não passa da amplitude dos odômetros" — precisa exatamente do contrário: qualquer combinação que os limites do modelo permitam, incluindo as absurdas. Um gerador só não cobre as duas, e o que resolve é ter dois, cada um com o seu conjunto de afirmações.
+
+A distinção reaparece inteira na camada de sync (13.6), e é bom entrar na fase com ela clara: "drenar o outbox nunca duplica registro" e "nenhuma resposta do servidor faz o pull lançar" valem para qualquer entrada; "o estado local depois do sync é igual ao do servidor" só vale para uma sequência coerente de operações.
 
 ### 13.11 Custos e limites
 
