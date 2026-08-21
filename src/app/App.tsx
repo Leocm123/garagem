@@ -193,6 +193,8 @@ function Aplicacao({ usuario }: { usuario: Usuario }) {
   const ultimoVeiculoId = useUltimoVeiculoDoUsuario(usuario.id)
 
   const [aba, setAba] = useState<Aba>('inicio')
+  // Passo 4 da 6.3, que só aparece uma vez, logo depois do primeiro veículo.
+  const [mostrarDica, setMostrarDica] = useState(false)
   const [mes, setMes] = useState<Mes>(mesDeHoje())
   const [folha, setFolha] = useState<Folha>({ tipo: 'nenhuma' })
   const [veiculoAberto, setVeiculoAberto] = useState<string | null>(null)
@@ -219,6 +221,54 @@ function Aplicacao({ usuario }: { usuario: Usuario }) {
 
   const detalheDeVeiculo =
     veiculoAberto === null ? undefined : veiculos?.find((item) => item.id === veiculoAberto)
+
+  // Passos 3 e 4 da 6.3. Eles moram aqui, e não na tela de onboarding, porque a
+  // linha de `usuario` chega antes: assim que `criar_casa` responde e o sync a
+  // traz, a sessão já está pronta e o onboarding foi desmontado. Sem estes dois
+  // passos, quem acabou de criar a casa cai num Início onde o (+) está
+  // desabilitado sem dizer por quê, que é o oposto do critério de aceite 1.
+  if (semVeiculo) {
+    return (
+      <Moldura>
+        <div className="mt-16 flex flex-col gap-6">
+          <div>
+            <h1 className="text-2xl font-semibold tracking-tight">Seu primeiro veículo</h1>
+            <p className="mt-1 text-sm text-muted-foreground">
+              Sem veículo não há o que abastecer. Dá para cadastrar os outros depois,
+              na aba Veículos.
+            </p>
+          </div>
+          <FormularioDeVeiculo
+            casaId={usuario.casa_id}
+            veiculos={veiculos ?? []}
+            aoCriar={() => setMostrarDica(true)}
+          />
+        </div>
+      </Moldura>
+    )
+  }
+
+  if (mostrarDica) {
+    return (
+      <Moldura>
+        <div className="mt-24 flex flex-col gap-6">
+          <div>
+            <h1 className="text-2xl font-semibold tracking-tight">Pronto</h1>
+            <p className="mt-2 text-sm text-muted-foreground">
+              Instale o Garagem na tela inicial do celular: no Android, o menu do
+              navegador tem "Adicionar à tela inicial"; no iPhone, o botão de
+              compartilhar tem "Adicionar à Tela de Início". Ele abre como app, e
+              registrar abastecimento passa a ser mais rápido que mandar mensagem
+              no grupo.
+            </p>
+          </div>
+          <Button size="lg" className="h-11" onClick={() => setMostrarDica(false)}>
+            Começar
+          </Button>
+        </div>
+      </Moldura>
+    )
+  }
 
   return (
     <Moldura>
