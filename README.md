@@ -128,7 +128,7 @@ dúvida registrada na 13.10.
 ```
 src/
   app/            rotas e layout
-  features/       abastecimento, veiculo, posto, dashboard, ajustes
+  features/       abastecimento, veiculo, posto, dashboard, ajustes, exportacao
   dominio/        funções puras de cálculo, schemas Zod
   dados/          dexie.ts, supabase.ts, sync/
   ui/             componentes compartilhados, tokens

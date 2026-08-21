@@ -13,8 +13,15 @@ import {
 import { Button } from '@/ui/button'
 
 /**
- * As duas exportações da seção 9, e a única parte de Ajustes (6.8) que a fase 5
- * entrega. Perfil, membros e gerenciamento de postos ficam para depois.
+ * As duas exportações da seção 9, abertas pelo canto superior do Início.
+ *
+ * **Não é parte de Ajustes.** Ela esteve na lista da 6.8 até a 1.8, e o uso
+ * mostrou que não pertence ali: o resumo e o PDF são do mês que está no seletor
+ * do dashboard, logo abaixo do botão, e configuração é o que se faz uma vez e
+ * não se procura de novo. A 6.1 tem a divisão — configuração é rara e
+ * navegacional, exportação é frequente e contextual ao que está na tela — e é
+ * por isso que este componente recebe `mes` e mora no cabeçalho do Início, não
+ * numa aba.
  *
  * O resumo do WhatsApp tem prioridade alta na v1 por um motivo que não é
  * técnico: ele é a ponte para sair do grupo sem atrito social (9.1). Enquanto
@@ -79,7 +86,7 @@ export function Exportacao({
     try {
       const [{ pdf }, { RelatorioMensal }] = await Promise.all([
         import('@react-pdf/renderer'),
-        import('@/features/ajustes/relatorio-pdf'),
+        import('@/features/exportacao/relatorio-pdf'),
       ])
 
       const arquivo = await pdf(

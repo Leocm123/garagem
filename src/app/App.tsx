@@ -22,7 +22,7 @@ import { DetalheDeAbastecimento } from '@/features/abastecimento/detalhe'
 import { FormularioDeAbastecimento } from '@/features/abastecimento/formulario'
 import { Historico } from '@/features/abastecimento/historico'
 import { Ajustes } from '@/features/ajustes/ajustes'
-import { Exportacao } from '@/features/ajustes/exportacao'
+import { Exportacao } from '@/features/exportacao/exportacao'
 import { Inicio } from '@/features/dashboard/inicio'
 import { FormularioDeVeiculo } from '@/features/veiculo/formulario'
 import { DetalheDeVeiculo, ListaDeVeiculos } from '@/features/veiculo/veiculos'
@@ -186,7 +186,7 @@ type Folha =
   | { tipo: 'editar-abastecimento'; id: string }
   | { tipo: 'novo-veiculo' }
   | { tipo: 'editar-veiculo'; id: string }
-  | { tipo: 'ajustes' }
+  | { tipo: 'exportar' }
 
 function Aplicacao({ usuario }: { usuario: Usuario }) {
   const veiculosAtivos = useVeiculosAtivos()
@@ -287,11 +287,20 @@ function Aplicacao({ usuario }: { usuario: Usuario }) {
       <header className="flex items-baseline justify-between">
         <h1 className="text-xl font-semibold tracking-tight">Garagem</h1>
         <div className="flex items-center gap-1">
-          {/* Ajustes vive no canto do Início, que a 6.1 permite. A tela é da fase 5. */}
-          {/* 6.1 permite Ajustes no canto do Início em vez de na tab bar. */}
-          <Button variant="ghost" size="xs" onClick={() => setFolha({ tipo: 'ajustes' })}>
-            Ajustes
-          </Button>
+          {/*
+            6.1: o canto superior do Início é da exportação, e só do Início. Ela
+            é contextual ao mês do seletor logo abaixo — em Veículos, Histórico e
+            Ajustes não há mês na tela para o botão se referir.
+          */}
+          {aba === 'inicio' && (
+            <Button
+              variant="ghost"
+              size="xs"
+              onClick={() => setFolha({ tipo: 'exportar' })}
+            >
+              Exportar
+            </Button>
+          )}
         </div>
       </header>
 
@@ -420,7 +429,7 @@ function Aplicacao({ usuario }: { usuario: Usuario }) {
               />
             )}
 
-            {folha.tipo === 'ajustes' && (
+            {folha.tipo === 'exportar' && (
               <Exportacao
                 mes={mes}
                 casa={casa}
@@ -461,8 +470,8 @@ function tituloDaFolha(folha: Folha): string {
       return 'Novo veículo'
     case 'editar-veiculo':
       return 'Editar veículo'
-    case 'ajustes':
-      return 'Ajustes'
+    case 'exportar':
+      return 'Exportar'
     case 'nenhuma':
       return ''
   }
