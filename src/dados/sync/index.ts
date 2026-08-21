@@ -27,6 +27,23 @@ export type ResultadoDaSincronizacao = {
 let emAndamento: Promise<ResultadoDaSincronizacao> | null = null
 
 /**
+ * Houve gatilho depois de a sincronização atual já ter ido para a rede, e ele
+ * merece uma passada própria. Ver a explicação em `sincronizar`.
+ */
+let gatilhoDurante = false
+
+/**
+ * A sincronização em andamento já foi para a rede, então ela não responde mais
+ * por novidade que apareça agora: a fila que o push vai drenar já foi lida.
+ *
+ * Antes disso o gatilho é inofensivo e não vale passada extra — é exatamente o
+ * caso de abrir o app, em que `iniciarSincronizacao` e a espera do primeiro sync
+ * do provedor de sessão chamam as duas no mesmo tique, com a primeira ainda
+ * carregando o chunk do client.
+ */
+let jaFoiParaRede = false
+
+/**
  * Push e depois pull, nessa ordem.
  *
  * Primeiro mandar o que é local, depois receber o que é remoto: na ordem
@@ -36,18 +53,51 @@ let emAndamento: Promise<ResultadoDaSincronizacao> | null = null
  * Chamada concorrente não empilha. Os gatilhos da 13.6 disparam junto com
  * frequência — abrir o app já é `online` mais `visibilitychange` — e duas
  * drenagens simultâneas do mesmo outbox competiriam pela mesma operação.
+ *
+ * ### Mas não empilhar não é o mesmo que descartar
+ *
+ * Devolver a promessa em andamento e parar aí custou o critério de aceite 4, e o
+ * defeito era invisível de fora: **a sincronização que já passou pelo push não
+ * pode responder por um gatilho que chegou depois disso.** O caso real é o posto
+ * com sinal ruim. Salvar dispara o push otimista, o push tropeça na rede, o
+ * sinal volta um segundo depois e o evento `online` cai numa sincronização que
+ * ainda está rodando — mas cuja única tentativa de push já falhou. O gatilho era
+ * descartado, nada mais tentava, e o registro ficava pendente até alguém reabrir
+ * o app. Sem erro, sem sintoma.
+ *
+ * Então quem chega no meio continua sem empilhar, e continua recebendo a
+ * promessa em andamento, mas fica **anotado**: ao terminar, roda mais uma
+ * passada. Uma só, por mais gatilhos que tenham chegado — é uma anotação
+ * booleana, não uma fila —, porque o que a passada seguinte precisa observar é
+ * o estado do mundo agora, e ele é um só.
+ *
+ * E só é anotado o gatilho que chega depois de a sincronização ter ido para a
+ * rede (`jaFoiParaRede`). Anotar todos seria correto e caro: abrir o app chama
+ * `sincronizar` duas vezes no mesmo tique, e toda abertura passaria a fazer duas
+ * varreduras completas das cinco tabelas para nada.
  */
 export function sincronizar(): Promise<ResultadoDaSincronizacao> {
-  if (emAndamento !== null) return emAndamento
+  if (emAndamento !== null) {
+    if (jaFoiParaRede) gatilhoDurante = true
+    return emAndamento
+  }
 
   emAndamento = (async () => {
     try {
       const supabase = await cliente()
+      jaFoiParaRede = true
       const push = await empurrar(supabase)
       const pull = await puxar(supabase)
       return { push, pull }
     } finally {
       emAndamento = null
+      jaFoiParaRede = false
+      if (gatilhoDurante) {
+        gatilhoDurante = false
+        // Sem `await`: quem chamou não espera a passada de trás, e a falha dela
+        // é do mesmo tipo que a de qualquer gatilho — o próximo tenta de novo.
+        void sincronizar().catch(() => {})
+      }
     }
   })()
 
