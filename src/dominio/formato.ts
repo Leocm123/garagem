@@ -3,6 +3,7 @@ import {
   CASAS_DECIMAIS,
   dividirArredondando,
   garantirInteiroSeguro,
+  partesDecimais,
   type Centavos,
   type MilesimosDeKmPorLitro,
   type Mililitros,
@@ -60,25 +61,16 @@ function escreverDecimal(
   casasDaUnidade: number,
   casasExibidas: number,
 ): string {
-  garantirInteiroSeguro(valor, 'valor a formatar')
+  const { negativo, inteira, fracao } = partesDecimais(
+    valor,
+    casasDaUnidade,
+    casasExibidas,
+  )
 
-  const negativo = valor < 0
-  let bruto = Math.abs(valor)
+  const comMilhar = agruparMilhar(inteira)
+  const semSinal =
+    casasExibidas > 0 ? `${comMilhar}${SEPARADOR_DECIMAL}${fracao}` : comMilhar
 
-  if (casasExibidas < casasDaUnidade) {
-    bruto = dividirArredondando(bruto, 10 ** (casasDaUnidade - casasExibidas))
-  } else if (casasExibidas > casasDaUnidade) {
-    bruto = bruto * 10 ** (casasExibidas - casasDaUnidade)
-  }
-
-  // `padStart` garante o zero antes da vírgula em valores menores que 1:
-  // 7 centavos precisam virar "0,07", não ",7".
-  const digitos = String(bruto).padStart(casasExibidas + 1, '0')
-  const corte = digitos.length - casasExibidas
-  const inteira = agruparMilhar(digitos.slice(0, corte))
-  const decimal = digitos.slice(corte)
-
-  const semSinal = casasExibidas > 0 ? `${inteira}${SEPARADOR_DECIMAL}${decimal}` : inteira
   return negativo ? `-${semSinal}` : semSinal
 }
 

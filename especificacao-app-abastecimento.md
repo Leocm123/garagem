@@ -1,8 +1,10 @@
 # Garagem: App de Controle de Abastecimento
 
-**Versão:** 1.4
+**Versão:** 1.5
 **Data:** 20 de agosto de 2026
 **Status:** Definição fechada, pronta para implementação
+
+> **Alterações da 1.5.** A 13.6 ganhou o que a implementação da camada de sync mostrou faltar no pseudocódigo: marcador de `ultimo_sync` por tabela e não global, sob pena de perda silenciosa de linha; o push escrevendo de volta a linha devolvida pelo servidor, sem o que um relógio adiantado descarta a versão de verdade para sempre; uma operação pendente por registro em vez de fila acumulada; e as duas guardas do pull, pendente local e exclusão, que a 7.2 exigia sem dizer onde ficavam. Também ficou registrado que linha ilegível é contada e pulada, não propagada.
 
 > **Alterações da 1.4.** A 13.10 ganhou os dois métodos de teste que a fase 1 mostrou valerem para as três camadas: propriedade nova precisa ser vista reprovando antes de entrar, e gerador plausível e gerador hostil respondem perguntas diferentes. A 6.4 e a 6.6 deixaram de reescrever a condição de exibição das métricas: quem decide é o domínio devolvendo `null`, e o único teste da tela é esse.
 
@@ -784,7 +786,9 @@ Todas as cinco tabelas espelhadas têm `atualizado_em` mantido por trigger (13.5
 
 **`outbox`:** `{ id, tipo: 'upsert' | 'delete', tabela, payload, criado_local_em, tentativas, erro }`
 
-Na prática, apenas `abastecimento` passa pelo outbox. Veículo, posto e membro exigem conexão (7.4) e são escritos direto no Supabase, com o Dexie atualizado pelo pull seguinte.
+Na prática, apenas `abastecimento` passa pelo outbox. Veículo, posto e membro exigem conexão (7.4) e são escritos direto no Supabase, com o Dexie atualizado pelo pull seguinte. E apenas `upsert` é enfileirado: exclusão é soft delete, portanto um update, e delete físico não tem policy que o permita (13.5).
+
+**Uma operação pendente por registro.** Editar duas vezes antes de o push rodar substitui o payload da operação existente em vez de enfileirar outra. O upsert manda a linha inteira, então duas operações do mesmo `id` seriam a versão velha seguida da nova: trabalho dobrado, e uma janela em que a tela mostra o estado antigo depois de a primeira subir. A posição na fila continua sendo a da primeira alteração pendente, que é a ordem em que as coisas aconteceram.
 
 **Mapper de unidades:** a fronteira onde inteiro vira decimal e vice-versa. O Dexie guarda os inteiros da menor unidade (centavos, mililitros, milirreais, quilômetros) definidos em 4.5, e o Postgres guarda os `numeric` da seção 4. Toda tradução acontece em um único módulo do sync, em duas funções por tabela: uma para o push, outra para o pull. Nenhum outro lugar do código divide ou multiplica por 100 ou 1000, exceto os formatadores de exibição da 8.5.
 
@@ -804,16 +808,27 @@ para cada op do outbox, ordenado por criado_local_em:
 ```
 O `upsert` por `id` torna o reenvio idempotente. Reenviar a mesma operação duas vezes nunca duplica registro.
 
+**O push escreve de volta a linha que o servidor devolve** (`.select()` no upsert), antes de remover a operação da fila. Não é otimização: o `atualizado_em` local é provisório, posto pelo relógio do aparelho, e o do servidor é o que vale (13.5). Sem essa escrita, um relógio **adiantado** deixaria a linha local com timestamp maior que o do servidor para sempre, e o pull passaria a descartar a versão de verdade por parecer mais antiga — o registro nunca mais se reconciliaria, sem nenhum sintoma visível.
+
 **Pull**
 ```
-desde = localStorage['ultimo_sync']  (ISO, default 1970)
-linhas = select * from tabela where atualizado_em > desde
+desde = localStorage['ultimo_sync.<tabela>']  (ISO, default 1970)
+linhas = select * from tabela where atualizado_em > desde order by atualizado_em
 para cada linha:
   local = dexie.get(linha.id)
   se local ausente ou linha.atualizado_em > local.atualizado_em:
     dexie.put(linha)
-ultimo_sync = max(atualizado_em recebido)
+ultimo_sync.<tabela> = max(atualizado_em recebido)
 ```
+
+**Um marcador por tabela, nunca um global.** Se `abastecimento` chegou até 12:00 e `posto` só até 11:00, um marcador único gravaria o máximo entre os dois e a próxima sincronização pediria `posto` a partir de 12:00 — tudo que mudou nessa tabela entre 11:00 e 12:00 nunca mais seria buscado. Não é lentidão, é perda silenciosa de dado.
+
+**Duas guardas em cima do last-write-wins**, que a 7.2 exige e o pseudocódigo não mostra:
+
+- **Registro com operação pendente no outbox não é sobrescrito pelo pull.** Ele tem alteração que o servidor ainda não viu, e aceitar a versão remota apagaria a edição de quem está com o aparelho na mão. O empate se resolve quando o push sobe e escreve de volta a linha do servidor
+- **`deletado_em` preenchido localmente vence**, independente do timestamp. Ressuscitar registro excluído é o pior resultado possível: o total do mês volta a contar algo que a pessoa já apagou
+
+**Linha que o mapper não consegue ler é contada e pulada, não propagada.** Coluna nova que este cliente ainda não conhece, ou `numeric` com escala inesperada, faria uma exceção travar a sincronização inteira para sempre, porque toda tentativa seguinte partiria do mesmo marcador e bateria na mesma linha. Uma linha faltando é ruim; o app parar de sincronizar é pior. Pular em silêncio também não serve: o resultado do pull carrega a contagem de ilegíveis, e a interface tem como dizer que algo não foi lido.
 
 **Gatilhos de sincronização:** ao abrir o app, no evento `online`, após cada escrita local bem sucedida, e no `visibilitychange` quando a aba volta a ficar visível.
 

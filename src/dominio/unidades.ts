@@ -99,6 +99,46 @@ export function dividirArredondando(dividendo: number, divisor: number): number 
 }
 
 /**
+ * Quebra um inteiro da menor unidade nas partes de um decimal, sem nunca
+ * passar por ponto flutuante.
+ *
+ * É a primitiva dos dois únicos lugares que convertem inteiro em decimal
+ * (4.5): os formatadores da 8.5, que juntam as partes com vírgula e separador
+ * de milhar, e o mapper do sync (13.6), que junta com ponto para o `numeric`
+ * do Postgres. Mora aqui para que os dois não possam discordar sobre onde fica
+ * a vírgula nem sobre como arredondar.
+ *
+ * `casasDaUnidade` é quantas casas o inteiro representa — centavo carrega 2.
+ * `casasPedidas` é quantas o destino quer. Menos casas arredondam pela regra
+ * única do domínio; mais casas escalam sem inventar precisão.
+ */
+export function partesDecimais(
+  valor: number,
+  casasDaUnidade: number,
+  casasPedidas: number,
+): { negativo: boolean; inteira: string; fracao: string } {
+  garantirInteiroSeguro(valor, 'valor a converter')
+
+  let bruto = Math.abs(valor)
+  if (casasPedidas < casasDaUnidade) {
+    bruto = dividirArredondando(bruto, 10 ** (casasDaUnidade - casasPedidas))
+  } else if (casasPedidas > casasDaUnidade) {
+    bruto = bruto * 10 ** (casasPedidas - casasDaUnidade)
+  }
+
+  // O `padStart` garante o zero antes da vírgula em valor menor que 1: sete
+  // centavos precisam virar "0,07", não ",7".
+  const digitos = String(bruto).padStart(casasPedidas + 1, '0')
+  const corte = digitos.length - casasPedidas
+
+  return {
+    negativo: valor < 0,
+    inteira: digitos.slice(0, corte),
+    fracao: digitos.slice(corte),
+  }
+}
+
+/**
  * Barreira contra float e contra estouro silencioso do `double`. Um valor
  * fracionário chegando aqui é bug de quem chamou: significa que alguém
  * dividiu por 100 antes da hora.
