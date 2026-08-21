@@ -36,6 +36,7 @@ import { GraficoDeEvolucao } from '@/features/dashboard/grafico-de-evolucao'
 type PropsDaLista = {
   veiculos: readonly Veiculo[]
   abastecimentos: readonly Abastecimento[]
+  papel: PapelUsuario
   aoAbrir: (id: string) => void
   aoCadastrar: () => void
 }
@@ -43,6 +44,7 @@ type PropsDaLista = {
 export function ListaDeVeiculos({
   veiculos,
   abastecimentos,
+  papel,
   aoAbrir,
   aoCadastrar,
 }: PropsDaLista) {
@@ -53,19 +55,31 @@ export function ListaDeVeiculos({
     mostrarArquivados ? !veiculoEstaAtivo(veiculo) : veiculoEstaAtivo(veiculo),
   )
 
+  // 6.6: a ação de cadastrar vive no cabeçalho da lista, e é de admin (3.1).
+  // Ela não pode existir só no estado vazio: era esse o defeito, e ele deixava
+  // o segundo veículo da casa sem caminho nenhum.
+  const podeCadastrar = papel === 'admin'
+
   return (
     <div className="flex flex-col gap-4">
       <div className="flex items-baseline justify-between">
         <h2 className="text-sm font-medium">
           {mostrarArquivados ? 'Arquivados' : 'Veículos'}
         </h2>
-        <Button
-          variant="link"
-          size="xs"
-          onClick={() => setMostrarArquivados(!mostrarArquivados)}
-        >
-          {mostrarArquivados ? 'Ver ativos' : 'Ver arquivados'}
-        </Button>
+        <div className="flex items-baseline gap-1">
+          <Button
+            variant="link"
+            size="xs"
+            onClick={() => setMostrarArquivados(!mostrarArquivados)}
+          >
+            {mostrarArquivados ? 'Ver ativos' : 'Ver arquivados'}
+          </Button>
+          {podeCadastrar && !mostrarArquivados && (
+            <Button variant="outline" size="sm" onClick={aoCadastrar}>
+              Novo veículo
+            </Button>
+          )}
+        </div>
       </div>
 
       {visiveis.length === 0 && (
@@ -73,7 +87,7 @@ export function ListaDeVeiculos({
           <p className="text-sm text-muted-foreground">
             {mostrarArquivados ? 'Nenhum veículo arquivado.' : 'Nenhum veículo ainda.'}
           </p>
-          {!mostrarArquivados && (
+          {!mostrarArquivados && podeCadastrar && (
             <Button size="lg" className="h-11" onClick={aoCadastrar}>
               Cadastrar veículo
             </Button>

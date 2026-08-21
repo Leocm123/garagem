@@ -313,6 +313,7 @@ function Aplicacao({ usuario }: { usuario: Usuario }) {
             <ListaDeVeiculos
               veiculos={veiculos}
               abastecimentos={abastecimentos}
+              papel={usuario.papel}
               aoAbrir={setVeiculoAberto}
               aoCadastrar={() => setFolha({ tipo: 'novo-veiculo' })}
             />
