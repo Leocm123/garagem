@@ -1,8 +1,10 @@
 # Garagem: App de Controle de Abastecimento
 
-**Versão:** 1.2
+**Versão:** 1.3
 **Data:** 20 de agosto de 2026
 **Status:** Definição fechada, pronta para implementação
+
+> **Alterações da 1.3.** A 5.3 ganhou a regra de âncora do intervalo, que estava implícita e por isso foi implementada errado da primeira vez: cheio regressivo não fecha intervalo **e não vira âncora**, enquanto intervalo descartado por falta de litros continua re-ancorando. A 5.5 passou a dizer que odômetro regressivo é aceito mas afeta o cálculo de consumo, com referência cruzada para a 5.3 — as duas regras estavam escritas sem se enxergar, e foi essa lacuna que gerou o defeito. A 5.3 e a 5.4 também passaram a dizer que resultado que arredonda para zero é ausência de dado, não medição.
 
 > **Alterações da 1.2.** Duas formatações que faltavam na 8.5, e que a 6.4 e a 6.6 já mandavam exibir: custo por km e variação percentual entre meses. Levantadas durante a implementação do domínio, quando os cálculos das regras 5.4 e 6.4 ficaram prontos sem ter como serem escritos na tela.
 
@@ -258,15 +260,28 @@ Combustível é propriedade do **veículo**, não do abastecimento. O formulári
 Só é calculado pelo método **tanque a tanque**, entre dois abastecimentos consecutivos do mesmo veículo marcados como `tanque_cheio = true`, ambos com `odometro` preenchido.
 
 ```
-consumo = (odometro_atual - odometro_anterior) / litros_atual
+consumo = (odometro_atual - odometro_anterior) / litros_do_intervalo
 ```
 
-Onde `litros_atual` é a quantidade do abastecimento que **fecha** o intervalo.
+Onde `litros_do_intervalo` é a soma dos litros de todos os abastecimentos do intervalo, incluindo o que **fecha** e excluindo o que **abre**: o combustível do que abre foi gasto antes dele.
 
 **Condições de exibição:**
 - Se não houver dois tanques cheios com odômetro, o consumo não é exibido. Não mostrar zero, traço ou placeholder de erro. O bloco simplesmente não aparece
 - Abastecimentos parciais entre dois cheios entram no custo total, mas o cálculo do intervalo em que eles ocorrem fica impreciso. Nesse caso, somar os litros de todos os abastecimentos do intervalo (parciais + o cheio final) e marcar o resultado como aproximado
-- Consumo médio do veículo é a média ponderada de todos os intervalos válidos, não a média simples
+- Consumo médio do veículo é a média ponderada de todos os intervalos válidos, não a média simples. Ponderar por litro é somar as distâncias, somar os litros e dividir uma vez, o que também garante um único arredondamento no caminho todo
+- Resultado que arredonda para zero é ausência de dado, não medição, e não é exibido. Só acontece com combinação absurda de volume e distância, mas exibir `0,0 km/L` contraria a primeira condição desta lista
+
+#### Âncora do intervalo
+
+O cálculo percorre os abastecimentos do veículo em ordem cronológica mantendo uma **âncora**, que é o cheio com odômetro que abriu o intervalo corrente. São três situações, e a diferença entre elas não é detalhe de implementação:
+
+1. **Cheio com odômetro maior que o da âncora: fecha o intervalo e vira a nova âncora.** É o caso normal, o tanque a tanque do começo desta seção
+2. **Cheio com odômetro menor ou igual ao da âncora: não fecha o intervalo e não vira âncora.** Os litros dele continuam no intervalo corrente, e o próximo cheio ainda mede a distância contra a âncora antiga. Re-ancorar num valor que a 5.5 já trata como suspeito de erro de digitação faria o intervalo seguinte medir uma distância que não existiu, e um único dígito trocado bastaria para o veículo exibir um consumo absurdo. Se o odômetro tiver sido realmente reiniciado, o efeito é o intervalo deixar de fechar, que é a ausência de número que esta seção prefere a um número errado
+3. **Intervalo descartado por falta de litros: o cheio que fechou vira âncora normalmente.** Abastecimento sem `litros` dentro do intervalo faz a soma sair menor que o volume real e o consumo alto para cima, então o intervalo é descartado, e não marcado como aproximado. Mas o registro problemático está no meio do intervalo, não no cheio que o fechou, e por isso esse cheio abre o intervalo seguinte como qualquer outro. Sem essa distinção, um único abastecimento sem litros invalidaria todos os intervalos futuros do veículo
+
+O que separa a situação 2 da 3 é **onde está o dado duvidoso**. Na 2 é o próprio cheio, que por isso não pode servir de referência de distância. Na 3 o cheio é confiável e só a contabilidade de litros daquele intervalo é que não fecha. Descartar é sempre por intervalo, nunca por veículo: os outros intervalos continuam valendo.
+
+Cheio **sem** odômetro não é âncora e não fecha intervalo: entra no intervalo corrente como se fosse parcial, somando litro e tornando o resultado aproximado. O tanque foi enchido de verdade e aquele combustível foi gasto na distância que está sendo medida.
 
 ### 5.4 Custo por quilômetro (R$/km)
 
@@ -276,11 +291,19 @@ custo_por_km = soma(valor_total no período) / (maior_odometro - menor_odometro 
 
 Exige no mínimo 2 registros com odômetro para o veículo no período. Caso contrário, não exibir.
 
+A soma inclui **todo** `valor_total` do período, inclusive de registro sem odômetro: aquele combustível foi gasto rodando a mesma distância. A distância vem só dos registros que têm odômetro, porque são os únicos que a medem.
+
+Também não exibir quando o maior e o menor odômetro forem iguais, que é distância zero, nem quando o resultado arredondar para zero. São os mesmos casos de ausência de dado da 5.3: `R$ 0,00/km` e uma divisão por zero na tela são piores que o bloco não aparecer.
+
 ### 5.5 Validações do odômetro
 
 1. Se `odometro` for **menor** que o odômetro do último abastecimento anterior do mesmo veículo, exibir aviso não bloqueante: "Esse valor é menor que o último registrado (X km). Confere?" com opções "Corrigir" e "Salvar assim mesmo"
 2. Se a diferença for **maior que 2000 km** desde o registro anterior, exibir o mesmo tipo de aviso
 3. Nunca bloquear o salvamento. Registros fora de ordem cronológica e erros de digitação são legítimos e o usuário sabe melhor do que o app
+
+**Odômetro regressivo é aceito, mas não é neutro para o cálculo.** O registro é gravado exatamente como foi digitado, e ao mesmo tempo o intervalo de consumo em que ele cai não fecha e ele não passa a ser referência de distância. Ver a âncora do intervalo na 5.3, situação 2.
+
+As duas regras precisam ser lidas juntas, e a primeira versão desta especificação as escreveu sem que uma enxergasse a outra. Aceitar o registro é decisão de produto — quem está no posto sabe mais que o app. Não deixar esse registro contaminar a métrica é consequência direta dessa decisão, não uma regra separada: se o app aceita um dado que ele mesmo considera suspeito, ele não pode usar esse dado como base de medição.
 
 ### 5.6 Data
 

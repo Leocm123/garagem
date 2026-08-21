@@ -207,8 +207,10 @@ export function consumoMedio(
     aproximado = aproximado || intervalo.aproximado
   }
 
-  return {
-    valor: dividirArredondando(distancia * FATOR_CONSUMO, litros),
-    aproximado,
-  }
+  const valor = dividirArredondando(distancia * FATOR_CONSUMO, litros)
+
+  // Zero não é consumo, é ausência de consumo (5.3). Só acontece com
+  // combinação absurda de volume e distância, mas devolver zero furaria a
+  // promessa de que a métrica ou tem número exibível ou é `null`.
+  return valor === 0 ? null : { valor, aproximado }
 }

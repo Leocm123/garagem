@@ -57,6 +57,8 @@ const MINIMO_DE_ODOMETROS = 2
  *   "R$ Infinity/km"
  * - soma de valores não positiva, que o schema já impede mas que não custa
  *   nada descartar aqui
+ * - resultado que arredonda para zero, porque `R$ 0,00/km` é ausência de dado
+ *   disfarçada de medição
  */
 export function custoPorKm(
   registros: readonly RegistroDeCalculo[],
@@ -80,7 +82,11 @@ export function custoPorKm(
   const total = somarValores(registros)
   if (total <= 0) return null
 
-  return dividirArredondando(total * FATOR_CUSTO_POR_KM, distancia)
+  const custo = dividirArredondando(total * FATOR_CUSTO_POR_KM, distancia)
+
+  // `R$ 0,00/km` é ausência de dado, não medição (5.4). Mesmo motivo do zero
+  // no consumo: ou a métrica tem número exibível, ou é `null`.
+  return custo === 0 ? null : custo
 }
 
 /**
