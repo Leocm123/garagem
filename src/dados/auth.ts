@@ -1,6 +1,7 @@
 import type { Session } from '@supabase/supabase-js'
 
 import { cliente } from '@/dados/cliente'
+import { comoErro } from '@/dados/erro'
 import { limparBaseLocal, TABELAS_ESPELHADAS } from '@/dados/dexie'
 import { esquecerSync } from '@/dados/sync/marcador'
 
@@ -69,16 +70,23 @@ export async function observarSessao(
 export async function criarCasa(nome: string): Promise<string> {
   const supabase = await cliente()
   const { data, error } = await supabase.rpc('criar_casa', { p_nome: nome })
-  if (error !== null) throw error
+  if (error !== null) throw comoErro(error)
   return String(data)
 }
 
-/** A outra porta (13.4, 5.10). O token vem do link, e quem o resolve é a função. */
+/**
+ * A outra porta (13.4, 5.10). O token vem do link, e quem o resolve é a função.
+ *
+ * O erro passa por `comoErro` porque a mensagem **é** a informação: a
+ * `aceitar_convite` distingue inválido, expirado e já utilizado por texto, e é
+ * `dominio/convite.ts` que a traduz para o convidado. Sem isso os três motivos
+ * viram um só.
+ */
 export async function aceitarConvite(token: string): Promise<string> {
   const supabase = await cliente()
   const { data, error } = await supabase.rpc('aceitar_convite', {
     p_token: token,
   })
-  if (error !== null) throw error
+  if (error !== null) throw comoErro(error)
   return String(data)
 }

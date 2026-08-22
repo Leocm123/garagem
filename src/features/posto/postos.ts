@@ -1,4 +1,5 @@
 import { cliente } from '@/dados/cliente'
+import { comoErro } from '@/dados/erro'
 import { sincronizar } from '@/dados/sync'
 import {
   esquemaEntradaDePosto,
@@ -30,6 +31,8 @@ import {
 const SEM_CONEXAO = 'Não foi possível salvar. Cadastro de posto precisa de conexão (7.4).'
 
 function mensagem(falha: unknown): string {
+  // `comoErro` já garantiu `Error` nas rejeições do Supabase; o que sobra aqui
+  // é falha de rede, que não tem mensagem própria útil.
   return falha instanceof Error ? falha.message : SEM_CONEXAO
 }
 
@@ -57,7 +60,7 @@ export async function criarPosto(
       .insert({ ...candidato.data, casa_id: casaId })
       .select()
       .single()
-    if (error !== null) throw error
+    if (error !== null) throw comoErro(error)
 
     await sincronizar()
     return data as Posto
@@ -79,7 +82,7 @@ export async function alterarPosto(
   try {
     const supabase = await cliente()
     const { error } = await supabase.from('posto').update(campos).eq('id', id)
-    if (error !== null) throw error
+    if (error !== null) throw comoErro(error)
     await sincronizar()
   } catch (falha) {
     throw new Error(mensagem(falha))
@@ -96,7 +99,7 @@ export async function alternarArquivoDePosto(posto: Posto): Promise<void> {
         arquivado_em: posto.arquivado_em === null ? new Date().toISOString() : null,
       })
       .eq('id', posto.id)
-    if (error !== null) throw error
+    if (error !== null) throw comoErro(error)
     await sincronizar()
   } catch (falha) {
     throw new Error(mensagem(falha))

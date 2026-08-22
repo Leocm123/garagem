@@ -1,4 +1,5 @@
 import { cliente } from '@/dados/cliente'
+import { comoErro } from '@/dados/erro'
 import { sincronizar } from '@/dados/sync'
 
 /**
@@ -31,7 +32,7 @@ export async function removerMembro(id: string): Promise<void> {
     .from('usuario')
     .update({ removido_em: new Date().toISOString() })
     .eq('id', id)
-  if (error !== null) throw error
+  if (error !== null) throw comoErro(error)
   await sincronizar()
 }
 
@@ -42,7 +43,7 @@ export async function salvarPerfil(
 ): Promise<void> {
   const supabase = await cliente()
   const { error } = await supabase.from('usuario').update(campos).eq('id', id)
-  if (error !== null) throw error
+  if (error !== null) throw comoErro(error)
   await sincronizar()
 }
 
@@ -79,7 +80,7 @@ export async function gerarConvite(
     expira_em: expira.toISOString(),
     criado_por_id: criadoPorId,
   })
-  if (error !== null) throw error
+  if (error !== null) throw comoErro(error)
 
   return `${window.location.origin}/?convite=${token}`
 }
