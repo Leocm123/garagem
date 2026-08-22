@@ -1,8 +1,10 @@
 # Garagem: App de Controle de Abastecimento
 
-**Versão:** 1.8
-**Data:** 21 de agosto de 2026
+**Versão:** 1.9
+**Data:** 22 de agosto de 2026
 **Status:** Definição fechada, pronta para implementação
+
+> **Alterações da 1.9.** A 6.3 ganhou o lado do convidado da 5.10, que era o único caminho da especificação sem nenhuma linha de código: quem chega por link não passa pelo passo 1, o token atravessa o desvio do OAuth pelo armazenamento local, e a recusa tem quatro frases em vez de um erro genérico. A 13.10 registrou o quarto modo de falha, que é a camada de unidade concordar com a de integração e as duas estarem certas sobre coisas diferentes — o `PostgrestError` não é `Error`, e a tradução testada nunca recebia a mensagem que traduzia.
 
 > **Alterações da 1.8.** As primeiras vindas do uso real, e quatro delas são a mesma classe de erro: decisão certa para a peça isolada e errada para o encaixe. A 5.9 passou o "Salvar como favorito?" para dentro do formulário de posto: a pergunta estava certa e o momento não, porque um diálogo depois do salvamento é uma segunda decisão empilhada numa ação encerrada (8.6). A 4.4 passou a dizer que posto arquivado sai do seletor e não sai do histórico, como a 5.8 já dizia para veículo. A 6.6 registrou que cadastrar veículo vive no cabeçalho da lista, porque a ausência disso deixou o segundo veículo da casa sem caminho. A 6.1 fixou Ajustes como quarta aba e entregou o canto superior do Início à exportação, porque a 6.8 tinha juntado exportação com configuração e o uso mostrou que uma é contextual ao mês na tela e a outra é rara e navegacional. A 8.5 deixou de mandar exibir `novo`: o token estava certo sozinho e a 6.4 o colava num molde escrito para percentual, produzindo "novo contra o mês anterior" — agora não há variação a exibir, como já era a regra da proporção. A 6.4 ganhou o mínimo de dois meses com gasto para o bloco de evolução, porque um ponto não tem mudança para mostrar, e passou a registrar o rótulo do maior mês, que era código sem lastro aqui. A 8.5 também ganhou a abreviação de três letras do eixo do gráfico, que ela afirmava não existir.
 
@@ -386,6 +388,16 @@ Somente para quem não tem casa.
 4. Tela final com dica sobre instalar o app na tela inicial
 
 A dica do passo 4 também vive permanentemente em "Sobre", na 6.8. Este passo é a primeira vez que ela aparece, não a única: quem entra por convite não atravessa este fluxo.
+
+**Quem chega por link de convite não passa pelo passo 1.** O parâmetro `?convite=` na URL já é a escolha, e voltar a perguntar seria perguntar de novo o que a pessoa respondeu clicando. O ramo do convite abre direto e tenta o aceite sozinho: o convidado clicou no link e entrou com o Google, e um terceiro toque para confirmar não acrescenta decisão nenhuma.
+
+**O token precisa sobreviver ao desvio do OAuth, e é isso que dita onde ele mora.** O `signInWithOAuth` manda o navegador para o Google e volta para a origem, sem query — o token se perde no caminho se ele existir só na URL. Então ele é lido e guardado no armazenamento local antes de qualquer navegação, e a URL é limpa na mesma hora. Limpar não é estética: token na barra de endereços entra no histórico do navegador e em qualquer captura de tela, e faria o recarregamento tentar aceitar de novo um convite já usado.
+
+**Os passos 3 e 4 são de quem cria a casa, não de quem entra nela.** Quem aceita convite entra numa casa que já tem veículo, e o passo 3 pediria um segundo veículo a quem acabou de chegar. O passo 4 é o que a 6.8 replica em "Sobre", justamente porque o convidado nunca o vê aqui.
+
+**A recusa do aceite tem quatro motivos e quatro frases, não uma.** A `aceitar_convite` (13.4) distingue convite inválido, expirado, já utilizado e usuário que já pertence a uma casa, e as ações do convidado são diferentes em cada caso — nos três primeiros, pedir outro link a quem convidou; no quarto, nada. Uma mensagem genérica de erro esconde justamente a parte acionável, e quem recebeu o link não tem como saber o que é um token nem por que ele venceu. O token recusado é descartado: guardá-lo faria a próxima abertura repetir o mesmo erro sem ninguém ter pedido.
+
+**Também existe o caminho do link colado à mão.** É o de quem abriu o app antes de abrir o link, e o de quem usa navegador que bloqueia armazenamento local. O campo aceita a URL inteira ou só o token, porque as duas coisas chegam por WhatsApp.
 
 ### 6.4 Início (dashboard)
 
@@ -1007,7 +1019,7 @@ Isso encerra o critério 4. O que continua valendo é a mesma parte prospectiva 
 
 **Toda propriedade nova precisa ser vista reprovando antes de entrar.** Escreveu a propriedade, quebre de propósito o código que ela cobre, confirme que ela falha, desfaça. Propriedade que nunca foi vista reprovando não prova nada: ela pode estar afirmando algo trivialmente verdadeiro, medindo a coisa errada, ou nem chegando na asserção. É o mesmo raciocínio de conferir que o alarme dispara antes de confiar nele, e custa um minuto. As duas propriedades da âncora de intervalo foram verificadas assim, e a mensagem do commit registra com que números elas falharam na versão defeituosa.
 
-**São três modos de falha diferentes, e cada um é mais difícil de ver que o anterior.** A verificação é parecida; o que muda é a pergunta que ela responde.
+**São quatro modos de falha diferentes, e cada um é mais difícil de ver que o anterior.** A verificação é parecida; o que muda é a pergunta que ela responde.
 
 1. **Propriedade verde por engano.** Nunca foi vista reprovando, e pode estar afirmando algo trivial, medindo outra coisa ou nem alcançando a asserção. Aparece na hora em que se quebra o código: ela continua passando
 2. **Propriedade correta com gerador cego.** Ela reprova quando o código é quebrado, então parece boa, mas o gerador nunca visita a região onde o invariante importa — e a versão defeituosa que ela deveria pegar em produção passaria. Não aparece quebrando o código de qualquer jeito: aparece quando se pergunta *qual entrada tornaria este invariante falso, e o gerador chega nela?*
@@ -1017,9 +1029,13 @@ O segundo modo apareceu duas vezes neste projeto, sempre pela mesma pergunta. Na
 
 O terceiro apareceu uma vez, e custou uma sessão inteira. No teste ponta a ponta do critério 4, um `toHaveCount(0)` sobre o indicador de pendente rodava logo depois de `page.reload()` e passava **porque a lista ainda não tinha desenhado**. Zero elementos era verdade, e era verdade pelo motivo errado. O teste seguia para conferir o servidor antes de qualquer push ter rodado, a falha aparecia num ponto que não era o do problema, e o diagnóstico foi para o lugar errado — "o push não reencontra a operação na fila" — quando o defeito real estava no descarte de gatilho da 13.6.
 
+4. **Duas camadas verdes sobre a mesma regra, e o meio entre elas quebrado.** Cada uma prova a sua metade e nenhuma prova a junção. Não aparece quebrando o código, nem consertando o gerador, nem ancorando a medição: aparece quando se pergunta *quem testa o caminho entre o que produz o dado e o que o consome?*
+
+O quarto apareceu uma vez, no lado do convidado da 5.10, e é o mais barato de reproduzir. O harness SQL provava que a `aceitar_convite` recusa com três mensagens distintas. A unidade provava que cada mensagem vira a frase certa para o convidado. As duas verdes, e na tela os três casos diziam "não foi possível agora, confira sua conexão" — porque o `PostgrestError` do `supabase-js` é objeto simples e **não** é instância de `Error`, então o `falha instanceof Error ? falha.message : generico` da interface descartava a mensagem antes de ela chegar na tradução. A unidade não via porque ela chama a tradução com a string na mão, que é justamente o passo que estava faltando. Quem viu foi o teste ponta a ponta, que é o único que atravessa banco, camada de dados e tela na mesma execução. A lição não é "escreva mais teste ponta a ponta": é que **duas camadas verdes não somam cobertura quando existe código entre elas que nenhuma das duas executa.**
+
 **Asserção de ausência precisa de âncora que prove que o momento certo chegou.** Contar zero é o resultado que uma página vazia dá de graça, então ela nunca se sustenta sozinha. A âncora pode ser esperar por presença antes — a navegação apareceu, a linha desenhou — ou não navegar: a versão consertada afirma a ausência na mesma página em que o indicador estava visível uma linha acima, e aí zero só pode significar que ele sumiu. A regra vale para toda asserção negativa, em qualquer camada: `toHaveCount(0)`, `not.toBeVisible`, lista vazia, `deletado_em` nulo.
 
-Então o método completo tem três passos: **quebre o código; pergunte se o gerador alcança o caso difícil; e pergunte o que ancora o instante da medição.** Quando a resposta do segundo for não, o conserto é no gerador, e vale registrar na mensagem do commit qual região ele passou a visitar. Quando a do terceiro for "nada", a asserção não vale nada ainda.
+Então o método completo tem quatro passos: **quebre o código; pergunte se o gerador alcança o caso difícil; pergunte o que ancora o instante da medição; e pergunte quem executa o caminho entre uma camada e a outra.** Quando a resposta do segundo for não, o conserto é no gerador, e vale registrar na mensagem do commit qual região ele passou a visitar. Quando a do terceiro for "nada", a asserção não vale nada ainda.
 
 #### Manual verde e automatizado vermelho: o automatizado estava certo
 
