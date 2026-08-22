@@ -14,6 +14,7 @@ import {
   useVeiculosAtivos,
 } from '@/dados/consultas'
 import { sincronizar } from '@/dados/sync'
+import { mensagemDoErro } from '@/dados/erro'
 import { useSessao } from '@/app/contexto-de-sessao'
 import {
   convitePendente,
@@ -122,7 +123,7 @@ function Login() {
           className="h-11"
           onClick={() => {
             void entrarComGoogle().catch((falha: unknown) =>
-              setErro(falha instanceof Error ? falha.message : 'Não deu para entrar.'),
+              setErro(mensagemDoErro(falha, 'Não deu para entrar.')),
             )
           }}
         >
@@ -204,7 +205,7 @@ function CriarCasa({ aoVoltar }: { aoVoltar: () => void }) {
       // A linha de `usuario` nasce dentro da função (13.4); é o sync que a traz.
       await sincronizar()
     } catch (falha) {
-      setErro(falha instanceof Error ? falha.message : 'Não foi possível criar a casa.')
+      setErro(mensagemDoErro(falha, 'Não foi possível criar a casa.'))
     } finally {
       setCriando(false)
     }
@@ -291,8 +292,7 @@ function AceitarConvite({ aoVoltar }: { aoVoltar: () => void }) {
       // Token recusado é token morto: guardá-lo faria a próxima abertura
       // tentar de novo e mostrar o mesmo erro sem a pessoa ter pedido.
       esquecerConvitePendente()
-      const mensagem = falha instanceof Error ? falha.message : ''
-      return textoDaRecusa(motivoDaRecusa(mensagem))
+      return textoDaRecusa(motivoDaRecusa(mensagemDoErro(falha, '')))
     }
   }, [])
 

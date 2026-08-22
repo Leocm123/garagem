@@ -19,7 +19,10 @@ export async function entrarComGoogle(): Promise<void> {
     provider: 'google',
     options: { redirectTo: window.location.origin },
   })
-  if (error !== null) throw error
+  // `auth.*` devolve `AuthApiError`, que já é `Error` — ao contrário do que
+  // `.from()` e `.rpc()` devolvem. Passa por `comoErro` de todo jeito, porque
+  // "certo por acaso" é o estado do qual a divergência volta (13.8).
+  if (error !== null) throw comoErro(error)
 }
 
 /**

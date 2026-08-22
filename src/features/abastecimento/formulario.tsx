@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 
+import { mensagemDoErro } from '@/dados/erro'
 import {
   salvarEdicaoDeAbastecimento,
   salvarNovoAbastecimento,
@@ -180,7 +181,7 @@ export function FormularioDeAbastecimento({
       }
       aoSalvar()
     } catch (falha) {
-      setErro(falha instanceof Error ? falha.message : 'Não foi possível salvar.')
+      setErro(mensagemDoErro(falha, 'Não foi possível salvar.'))
     } finally {
       setSalvando(false)
     }

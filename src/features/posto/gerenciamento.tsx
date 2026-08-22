@@ -1,5 +1,6 @@
 import { useState } from 'react'
 
+import { mensagemDoErro } from '@/dados/erro'
 import {
   alternarArquivoDePosto,
   alterarPosto,
@@ -56,7 +57,7 @@ export function GerenciamentoDePostos({
     try {
       await acao()
     } catch (falha) {
-      setErro(falha instanceof Error ? falha.message : 'Não foi possível.')
+      setErro(mensagemDoErro(falha, 'Não foi possível.'))
     } finally {
       setMexendo(null)
     }
@@ -226,7 +227,7 @@ export function FormularioDePosto({
       aoCriado?.(posto)
       aoTerminar()
     } catch (falha) {
-      setErro(falha instanceof Error ? falha.message : 'Não foi possível salvar.')
+      setErro(mensagemDoErro(falha, 'Não foi possível salvar.'))
     } finally {
       setSalvando(false)
     }

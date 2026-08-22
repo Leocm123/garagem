@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 
+import { mensagemDoErro } from '@/dados/erro'
 import { base, TABELAS_ESPELHADAS, type TabelaEspelhada } from '@/dados/dexie'
 import { doServidor } from '@/dados/sync/mapa'
 import { registrarUltimoSync, ultimoSync } from '@/dados/sync/marcador'
@@ -230,6 +231,14 @@ async function aplicar(
   return { aplicadas, ilegiveis }
 }
 
+/**
+ * O motivo que vai para a quarentena (13.6).
+ *
+ * Aqui o erro vem do mapper Zod, não do PostgREST, então ele já é `Error` de
+ * verdade — mas passa pelo caminho único da 13.8 de todo jeito, para não haver
+ * uma segunda cópia do idioma de extração esperando divergir. A alternativa é
+ * `String(erro)` e não frase de tela: isto é diagnóstico, e ninguém lê.
+ */
 function mensagemDe(erro: unknown): string {
-  return erro instanceof Error ? erro.message : String(erro)
+  return mensagemDoErro(erro, String(erro))
 }

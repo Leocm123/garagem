@@ -1,5 +1,5 @@
 import { cliente } from '@/dados/cliente'
-import { comoErro } from '@/dados/erro'
+import { comoErro, mensagemDoErro } from '@/dados/erro'
 import { sincronizar } from '@/dados/sync'
 import {
   esquemaEntradaDePosto,
@@ -31,9 +31,7 @@ import {
 const SEM_CONEXAO = 'Não foi possível salvar. Cadastro de posto precisa de conexão (7.4).'
 
 function mensagem(falha: unknown): string {
-  // `comoErro` já garantiu `Error` nas rejeições do Supabase; o que sobra aqui
-  // é falha de rede, que não tem mensagem própria útil.
-  return falha instanceof Error ? falha.message : SEM_CONEXAO
+  return mensagemDoErro(falha, SEM_CONEXAO)
 }
 
 /**

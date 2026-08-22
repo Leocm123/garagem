@@ -71,6 +71,10 @@ export function Exportacao({
     } catch (falha) {
       // Cancelar o compartilhamento chega aqui como erro, e cancelar não é
       // falha: só avisa quem não conseguiu por outro motivo.
+      // `instanceof Error` está certo aqui, e é o único lugar em que ele
+      // aparece fora da 13.8: `navigator.share` rejeita com `DOMException`, que
+      // **é** instância de `Error` (verificado em `dados/erro.test.ts`). E o que
+      // interessa é o `name`, não a mensagem — cancelar não é falha.
       if (falha instanceof Error && falha.name === 'AbortError') return
       setAviso('Não deu para compartilhar. Selecione o texto abaixo e copie.')
     }

@@ -1,5 +1,6 @@
 import { useState } from 'react'
 
+import { mensagemDoErro } from '@/dados/erro'
 import { sair } from '@/dados/auth'
 import { limparFrotaDeExemplo, semearFrotaDeExemplo } from '@/dados/semear-dev'
 import {
@@ -87,9 +88,10 @@ function Perfil({ usuario }: { usuario: Usuario }) {
       setSalvo(true)
     } catch (falha) {
       setErro(
-        falha instanceof Error
-          ? falha.message
-          : 'Não foi possível salvar. Editar perfil precisa de conexão (7.4).',
+        mensagemDoErro(
+          falha,
+          'Não foi possível salvar. Editar perfil precisa de conexão (7.4).',
+        ),
       )
     } finally {
       setSalvando(false)
@@ -172,9 +174,10 @@ function Membros({
       setLink(await gerarConvite(usuario.casa_id, usuario.id))
     } catch (falha) {
       setErro(
-        falha instanceof Error
-          ? falha.message
-          : 'Não foi possível gerar o convite. Precisa de conexão (7.4).',
+        mensagemDoErro(
+          falha,
+          'Não foi possível gerar o convite. Precisa de conexão (7.4).',
+        ),
       )
     } finally {
       setGerando(false)
@@ -187,7 +190,7 @@ function Membros({
       await removerMembro(id)
       setConfirmando(null)
     } catch (falha) {
-      setErro(falha instanceof Error ? falha.message : 'Não foi possível remover.')
+      setErro(mensagemDoErro(falha, 'Não foi possível remover.'))
     }
   }
 
@@ -200,6 +203,10 @@ function Membros({
       await navigator.clipboard.writeText(texto)
       setErro(null)
     } catch (falha) {
+      // `instanceof Error` está certo aqui, e é o único lugar em que ele
+      // aparece fora da 13.8: `navigator.share` rejeita com `DOMException`, que
+      // **é** instância de `Error` (verificado em `dados/erro.test.ts`). E o que
+      // interessa é o `name`, não a mensagem — cancelar não é falha.
       if (falha instanceof Error && falha.name === 'AbortError') return
       // O link já está na tela para seleção manual, então isto é aviso e não
       // falha de fluxo.

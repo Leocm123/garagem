@@ -1,5 +1,6 @@
 import { useState } from 'react'
 
+import { mensagemDoErro } from '@/dados/erro'
 import { apagarAbastecimento, type ContextoDeEscrita } from '@/dados/sync'
 import {
   formatarDataLonga,
@@ -67,7 +68,7 @@ export function DetalheDeAbastecimento({
       await apagarAbastecimento(registro.id, contexto)
       aoExcluir()
     } catch (falha) {
-      setErro(falha instanceof Error ? falha.message : 'Não foi possível excluir.')
+      setErro(mensagemDoErro(falha, 'Não foi possível excluir.'))
     } finally {
       setExcluindo(false)
     }

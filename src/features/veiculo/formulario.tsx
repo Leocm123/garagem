@@ -1,6 +1,7 @@
 import { useState } from 'react'
 
 import { cliente } from '@/dados/cliente'
+import { comoErro, mensagemDoErro } from '@/dados/erro'
 import { sincronizar } from '@/dados/sync'
 import {
   anoMaximoDeVeiculo,
@@ -110,15 +111,16 @@ export function FormularioDeVeiculo({
         emEdicao === undefined
           ? await supabase.from('veiculo').insert({ ...candidato.data, casa_id: casaId })
           : await supabase.from('veiculo').update(candidato.data).eq('id', emEdicao.id)
-      if (error !== null) throw error
+      if (error !== null) throw comoErro(error)
 
       await sincronizar()
       aoCriar()
     } catch (falha) {
       setErro(
-        falha instanceof Error
-          ? falha.message
-          : 'Não foi possível salvar. Cadastro de veículo precisa de conexão (7.4).',
+        mensagemDoErro(
+          falha,
+          'Não foi possível salvar. Cadastro de veículo precisa de conexão (7.4).',
+        ),
       )
     } finally {
       setSalvando(false)

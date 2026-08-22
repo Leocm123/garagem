@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
 
 import { cliente } from '@/dados/cliente'
+import { comoErro, mensagemDoErro } from '@/dados/erro'
 import { sincronizar } from '@/dados/sync'
 import {
   consumoMedio,
@@ -174,13 +175,14 @@ export function DetalheDeVeiculo({
         .from('veiculo')
         .update({ arquivado_em: ativo ? new Date().toISOString() : null })
         .eq('id', veiculo.id)
-      if (error !== null) throw error
+      if (error !== null) throw comoErro(error)
       await sincronizar()
     } catch (falha) {
       setErro(
-        falha instanceof Error
-          ? falha.message
-          : 'Não foi possível. Arquivar veículo precisa de conexão (7.4).',
+        mensagemDoErro(
+          falha,
+          'Não foi possível. Arquivar veículo precisa de conexão (7.4).',
+        ),
       )
     } finally {
       setMexendo(false)
