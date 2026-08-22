@@ -14,6 +14,8 @@
  * - `consumo.ts` — consumo médio tanque a tanque, com parciais (5.3)
  * - `custo.ts` — custo por quilômetro (5.4)
  * - `odometro.ts` — os avisos não bloqueantes de odômetro (5.5)
+ * - `convite.ts` — o lado do convidado da 5.10: token vindo do link e a
+ *   tradução da recusa da `aceitar_convite`
  * - `data.ts` — o fuso fixo da casa e a data não futura (5.6)
  * - `evolucao.ts` — a série de seis meses do bloco 6 da 6.4, e o mínimo de
  *   dois meses com gasto que decide se o bloco aparece
@@ -30,6 +32,7 @@
  *    caminho para exibir consumo aproximado como se fosse exato (5.3)
  */
 export * from '@/dominio/consumo'
+export * from '@/dominio/convite'
 export * from '@/dominio/custo'
 export * from '@/dominio/data'
 export * from '@/dominio/derivacao'

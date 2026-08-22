@@ -1,6 +1,7 @@
 import { cliente } from '@/dados/cliente'
 import { comoErro } from '@/dados/erro'
 import { sincronizar } from '@/dados/sync'
+import { PARAMETRO_DE_CONVITE } from '@/dominio'
 
 /**
  * As escritas de membro e de convite da 6.8, 5.10 e 3.3.
@@ -11,9 +12,6 @@ import { sincronizar } from '@/dados/sync'
  * admin da 3.3. Estas funções existem para a tela ter uma mensagem de erro
  * legível, não para autorizar (13.1).
  */
-
-/** Dias de validade do token, pela 5.10. */
-const DIAS_DE_VALIDADE = 7
 
 /**
  * Remover membro é `removido_em`, nunca delete.
@@ -50,37 +48,32 @@ export async function salvarPerfil(
 /**
  * Gera o convite da 5.10 e devolve o link pronto para compartilhar.
  *
- * O token sai de `crypto.getRandomValues`, que é gerador criptográfico do
- * próprio navegador — 32 bytes em hexadecimal, o dobro do mínimo que o
- * `esquemaConvite` exige. Gerar no cliente é seguro porque o segredo é a
- * aleatoriedade, não o lugar; o que **não** poderia estar no cliente é a
- * decisão de quem tem direito a criar, e essa está na policy `convite_criar`,
- * que exige `eh_admin()` e `criado_por_id = auth.uid()`.
+ * **O token não é gerado aqui.** A 4.6 diz "gerado no banco", e a coluna tem
+ * `default replace(gen_random_uuid()::text, '-', '')` — o insert omite `token` e
+ * o lê de volta. Gerar no cliente funcionaria, porque
+ * `crypto.getRandomValues` é gerador criptográfico, mas colocaria a credencial
+ * de entrada na casa sob controle de quem chama, e a 13.1 é explícita em que o
+ * que vale mora no banco. `expira_em` também é do banco, pela mesma razão: sete
+ * dias é regra da 5.10, não preferência de cliente.
  *
- * A linha criada não é lida de volta em nenhum lugar. O `convite` está fora do
- * espelho do Dexie de propósito (4.6), e listar convites pendentes exigiria a
- * interface ler da rede, o que este projeto não faz. A 6.8 pede gerar e
- * remover, não inventariar — e sem policy de update não haveria revogação para
- * a lista oferecer.
+ * Ler o token de volta é o único `select` de `convite` que o app faz, e ele é
+ * permitido pela policy `convite_ler` porque quem chama é admin. Fora disso, o
+ * `convite` está fora do espelho do Dexie de propósito (4.6): listar convites
+ * pendentes exigiria a interface ler da rede, o que este projeto não faz. A 6.8
+ * pede gerar e remover, não inventariar — e sem policy de update não haveria
+ * revogação para a lista oferecer.
  */
 export async function gerarConvite(
   casaId: string,
   criadoPorId: string,
 ): Promise<string> {
-  const bytes = crypto.getRandomValues(new Uint8Array(32))
-  const token = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('')
-
-  const expira = new Date()
-  expira.setDate(expira.getDate() + DIAS_DE_VALIDADE)
-
   const supabase = await cliente()
-  const { error } = await supabase.from('convite').insert({
-    casa_id: casaId,
-    token,
-    expira_em: expira.toISOString(),
-    criado_por_id: criadoPorId,
-  })
+  const { data, error } = await supabase
+    .from('convite')
+    .insert({ casa_id: casaId, criado_por_id: criadoPorId })
+    .select('token')
+    .single()
   if (error !== null) throw comoErro(error)
 
-  return `${window.location.origin}/?convite=${token}`
+  return `${window.location.origin}/?${PARAMETRO_DE_CONVITE}=${String(data.token)}`
 }

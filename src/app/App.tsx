@@ -1,6 +1,6 @@
-import { useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 
-import { criarCasa, entrarComGoogle, sair } from '@/dados/auth'
+import { aceitarConvite, criarCasa, entrarComGoogle, sair } from '@/dados/auth'
 import {
   useAbastecimentosAtivos,
   useAbastecimentosDoVeiculo,
@@ -15,6 +15,10 @@ import {
 } from '@/dados/consultas'
 import { sincronizar } from '@/dados/sync'
 import { useSessao } from '@/app/contexto-de-sessao'
+import {
+  convitePendente,
+  esquecerConvitePendente,
+} from '@/app/convite-recebido'
 import { AvisoDeVersaoNova, BannerDeConexao } from '@/app/estado-da-conexao'
 import { ProvedorDeSessao } from '@/app/sessao'
 import { TabBar, type Aba } from '@/app/navegacao'
@@ -28,6 +32,9 @@ import { FormularioDeVeiculo } from '@/features/veiculo/formulario'
 import { DetalheDeVeiculo, ListaDeVeiculos } from '@/features/veiculo/veiculos'
 import {
   mesDeHoje,
+  motivoDaRecusa,
+  textoDaRecusa,
+  tokenDoTexto,
   veiculoEstaAtivo,
   type Mes,
   type Usuario,
@@ -68,6 +75,12 @@ function Roteador() {
     case 'sem-casa':
       return <Onboarding />
     case 'pronta':
+      // Quem já tem casa não tem o que aceitar: um usuário pertence a
+      // exatamente uma (4.2), e múltiplas casas por usuário está fora da v1
+      // (seção 10). É o caso de quem reabre o próprio link de convite, e o
+      // token pendente é descartado em silêncio para que ele não fique
+      // esperando uma tela de aceite que nunca vem.
+      esquecerConvitePendente()
       return <Aplicacao usuario={sessao.usuario} />
   }
 }
@@ -89,6 +102,9 @@ function Aviso({ texto }: { texto: string }) {
 /** 6.2: tela única, nome do app e um botão. */
 function Login() {
   const [erro, setErro] = useState<string | null>(null)
+  // Quem chegou por link de convite precisa saber que o login é um passo do
+  // aceite, e não um cadastro que talvez não leve a nada (5.10).
+  const convidado = convitePendente() !== null
 
   return (
     <Moldura>
@@ -96,7 +112,9 @@ function Login() {
         <div>
           <h1 className="text-3xl font-semibold tracking-tight">Garagem</h1>
           <p className="mt-1 text-sm text-muted-foreground">
-            O abastecimento da casa, sem grupo de WhatsApp.
+            {convidado
+              ? 'Você foi convidado para uma casa. Entre com o Google para aceitar.'
+              : 'O abastecimento da casa, sem grupo de WhatsApp.'}
           </p>
         </div>
         <Button
@@ -119,10 +137,61 @@ function Login() {
 /**
  * 6.3: só para quem não tem casa.
  *
- * A opção "tenho um convite" depende do link com token (5.10) e entra junto com
- * a tela de membros, na fase 5.
+ * Passo 1 é a escolha entre as duas portas de entrada da 13.4, e ela abre já no
+ * ramo do convite quando há um token pendente — quem clicou no link não deve
+ * ter que escolher de novo o que já escolheu clicando.
+ *
+ * As duas portas são irreversíveis em direções diferentes e é por isso que a
+ * escolha existe: criar casa faz de você admin de uma casa nova, e aceitar
+ * convite faz de você membro de uma que já existe. Um usuário pertence a
+ * exatamente uma casa (4.2), então oferecer "criar" para quem tem link na mão
+ * seria oferecer o caminho errado no momento em que ele é mais fácil de tomar
+ * por engano.
  */
 function Onboarding() {
+  const [ramo, setRamo] = useState<'escolha' | 'criar' | 'convite'>(
+    convitePendente() !== null ? 'convite' : 'escolha',
+  )
+
+  return (
+    <Moldura>
+      <div className="mt-24 flex flex-col gap-6">
+        {ramo === 'escolha' ? (
+          <>
+            <div>
+              <h1 className="text-2xl font-semibold tracking-tight">Bem-vindo</h1>
+              <p className="mt-1 text-sm text-muted-foreground">
+                Você ainda não faz parte de nenhuma casa.
+              </p>
+            </div>
+            <Button size="lg" className="h-11" onClick={() => setRamo('criar')}>
+              Criar uma casa
+            </Button>
+            <Button
+              variant="outline"
+              size="lg"
+              className="h-11"
+              onClick={() => setRamo('convite')}
+            >
+              Tenho um convite
+            </Button>
+          </>
+        ) : ramo === 'criar' ? (
+          <CriarCasa aoVoltar={() => setRamo('escolha')} />
+        ) : (
+          <AceitarConvite aoVoltar={() => setRamo('escolha')} />
+        )}
+
+        <Button variant="ghost" size="sm" onClick={() => void sair()}>
+          Sair
+        </Button>
+      </div>
+    </Moldura>
+  )
+}
+
+/** Passo 2 da 6.3. Quem cria vira admin automaticamente (3.3). */
+function CriarCasa({ aoVoltar }: { aoVoltar: () => void }) {
   const [nome, setNome] = useState('')
   const [criando, setCriando] = useState(false)
   const [erro, setErro] = useState<string | null>(null)
@@ -142,40 +211,177 @@ function Onboarding() {
   }
 
   return (
-    <Moldura>
-      <div className="mt-24 flex flex-col gap-6">
-        <div>
-          <h1 className="text-2xl font-semibold tracking-tight">Criar uma casa</h1>
-          <p className="mt-1 text-sm text-muted-foreground">
-            É o espaço que a família compartilha. Você fica como administrador.
-          </p>
-        </div>
-        <div className="flex flex-col gap-1.5">
-          <Label htmlFor="casa">Nome da casa</Label>
-          <Input
-            id="casa"
-            autoFocus
-            maxLength={60}
-            placeholder="Casa dos Moreno"
-            value={nome}
-            onChange={(evento) => setNome(evento.target.value)}
-            className="h-11"
-          />
-        </div>
-        {erro !== null && <p className="text-sm text-destructive">{erro}</p>}
-        <Button
-          size="lg"
-          className="h-11"
-          disabled={criando || nome.trim() === ''}
-          onClick={() => void criar()}
-        >
-          Criar casa
-        </Button>
-        <Button variant="ghost" size="sm" onClick={() => void sair()}>
-          Sair
-        </Button>
+    <>
+      <div>
+        <h1 className="text-2xl font-semibold tracking-tight">Criar uma casa</h1>
+        <p className="mt-1 text-sm text-muted-foreground">
+          É o espaço que a família compartilha. Você fica como administrador.
+        </p>
       </div>
-    </Moldura>
+      <div className="flex flex-col gap-1.5">
+        <Label htmlFor="casa">Nome da casa</Label>
+        <Input
+          id="casa"
+          autoFocus
+          maxLength={60}
+          placeholder="Casa dos Moreno"
+          value={nome}
+          onChange={(evento) => setNome(evento.target.value)}
+          className="h-11"
+        />
+      </div>
+      {erro !== null && <p className="text-sm text-destructive">{erro}</p>}
+      <Button
+        size="lg"
+        className="h-11"
+        disabled={criando || nome.trim() === ''}
+        onClick={() => void criar()}
+      >
+        Criar casa
+      </Button>
+      <Button variant="ghost" size="sm" onClick={aoVoltar}>
+        ‹ Voltar
+      </Button>
+    </>
+  )
+}
+
+/**
+ * O outro lado da 5.10: o convidado entra na casa como membro.
+ *
+ * Tenta sozinho quando há token pendente, porque quem clicou no link e entrou
+ * com o Google já disse o que queria duas vezes — pedir um terceiro toque para
+ * confirmar seria pedir a mesma coisa de novo. Sem token pendente, o campo
+ * aceita o link colado à mão, que é o caminho de quem abriu o app antes de abrir
+ * o link, ou de quem está num navegador que bloqueia armazenamento.
+ *
+ * A recusa não é tratada como erro genérico: os quatro motivos da
+ * `aceitar_convite` têm ações diferentes, e `textoDaRecusa` diz qual (5.10).
+ */
+function AceitarConvite({ aoVoltar }: { aoVoltar: () => void }) {
+  const pendente = convitePendente()
+  const [texto, setTexto] = useState(pendente ?? '')
+  const [aceitando, setAceitando] = useState(pendente !== null)
+  const [recusa, setRecusa] = useState<string | null>(null)
+
+  /**
+   * A chamada em si, com o token já validado.
+   *
+   * **Devolve a recusa em vez de escrevê-la no estado**, e não mexe em estado
+   * nenhum. É isso que deixa os dois caminhos — o link e o campo colado —
+   * usarem a mesma função sem que um deles precise de `setState` no meio de um
+   * efeito: cada chamador decide o que fazer com o retorno, no momento em que
+   * ele já sabe se ainda está montado.
+   *
+   * `null` é sucesso. O desfecho feliz não devolve nada porque não há tela para
+   * atualizar: a chegada da linha de `usuario` muda a fase da sessão e este
+   * componente sai do ar.
+   */
+  const aceitar = useCallback(async (token: string): Promise<string | null> => {
+    try {
+      await aceitarConvite(token)
+      // O token cumpriu o papel: a partir daqui o app tem casa, e um token já
+      // usado só produziria "convite já utilizado" numa reabertura.
+      esquecerConvitePendente()
+      // A linha de `usuario` nasce dentro da função (13.4); o sync a traz, e é
+      // a chegada dela que muda a fase da sessão para `pronta`.
+      await sincronizar()
+      return null
+    } catch (falha) {
+      // Token recusado é token morto: guardá-lo faria a próxima abertura
+      // tentar de novo e mostrar o mesmo erro sem a pessoa ter pedido.
+      esquecerConvitePendente()
+      const mensagem = falha instanceof Error ? falha.message : ''
+      return textoDaRecusa(motivoDaRecusa(mensagem))
+    }
+  }, [])
+
+  /** O caminho do link colado à mão, onde o clique é que muda o estado. */
+  async function aceitarDigitado() {
+    const token = tokenDoTexto(texto)
+    if (token === null) {
+      setRecusa(textoDaRecusa('invalido'))
+      return
+    }
+    setRecusa(null)
+    setAceitando(true)
+    const recusado = await aceitar(token)
+    if (recusado !== null) {
+      setRecusa(recusado)
+      setAceitando(false)
+    }
+  }
+
+  // Só para o token que veio do link. Colado à mão, quem dispara é o botão.
+  //
+  // É um efeito legítimo pelo critério da própria regra: o trabalho é falar com
+  // um sistema externo, e o único `setState` acontece depois do `await`, no
+  // tratamento da recusa. `vivo` evita escrever estado em componente que já
+  // saiu de tela — o desfecho feliz desmonta este componente, porque a sessão
+  // vira `pronta`.
+  useEffect(() => {
+    if (pendente === null) return
+    let vivo = true
+    void (async () => {
+      const recusado = await aceitar(pendente)
+      if (vivo && recusado !== null) {
+        setRecusa(recusado)
+        setAceitando(false)
+      }
+    })()
+    return () => {
+      vivo = false
+    }
+  }, [pendente, aceitar])
+
+  if (aceitando) {
+    return (
+      <div>
+        <h1 className="text-2xl font-semibold tracking-tight">Entrando na casa</h1>
+        <p className="mt-1 text-sm text-muted-foreground">Um instante.</p>
+      </div>
+    )
+  }
+
+  return (
+    <>
+      <div>
+        <h1 className="text-2xl font-semibold tracking-tight">Tenho um convite</h1>
+        <p className="mt-1 text-sm text-muted-foreground">
+          Cole o link que você recebeu. Ele vale 7 dias e serve uma vez só.
+        </p>
+      </div>
+
+      {recusa !== null && (
+        <div className="rounded-lg bg-muted p-3">
+          <p className="text-sm">{recusa}</p>
+        </div>
+      )}
+
+      <div className="flex flex-col gap-1.5">
+        <Label htmlFor="convite">Link do convite</Label>
+        <Input
+          id="convite"
+          autoFocus
+          value={texto}
+          onChange={(evento) => setTexto(evento.target.value)}
+          placeholder="https://…/?convite=…"
+          className="h-11"
+        />
+      </div>
+
+      <Button
+        size="lg"
+        className="h-11"
+        disabled={texto.trim() === ''}
+        onClick={() => void aceitarDigitado()}
+      >
+        Entrar na casa
+      </Button>
+      <Button variant="ghost" size="sm" onClick={aoVoltar}>
+        ‹ Voltar
+      </Button>
+    </>
   )
 }
 

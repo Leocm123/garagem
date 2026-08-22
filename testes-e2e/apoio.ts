@@ -38,16 +38,30 @@ export type ServidorDeTeste = {
    */
   desligarRede: () => void
   ligarRede: () => void
+  /**
+   * Decide o que a próxima `aceitar_convite` responde (5.10).
+   *
+   * `'aceitar'` cria a linha de `usuario` como a função de verdade faria, então
+   * o pull seguinte a traz e a sessão vira `pronta`. Qualquer outra string é a
+   * mensagem de um `raise exception`, no mesmo formato de erro que o PostgREST
+   * devolve — é assim que os três motivos de recusa da 5.10 ficam observáveis
+   * sem precisar de um Postgres.
+   */
+  responderConvite: (resposta: 'aceitar' | string) => void
 }
 
 /**
  * Instala a interceptação e devolve o estado do servidor.
  *
- * O `usuario` já vem semeado: sem ele o app manda para o onboarding (6.2), e o
- * fluxo que interessa aqui é o de quem já tem casa.
+ * O `usuario` vem semeado por padrão: sem ele o app manda para o onboarding
+ * (6.2), e o fluxo que interessa na maioria dos testes é o de quem já tem casa.
+ *
+ * `semUsuario` serve ao caminho do convidado da 5.10, que é justamente quem
+ * está autenticado e **não** tem linha em `usuario` — a fase `sem-casa` da 6.2.
  */
 export async function instalarServidor(
   contexto: BrowserContext,
+  opcoes: { semUsuario?: boolean } = {},
 ): Promise<ServidorDeTeste> {
   const tabelas = new Map<string, Map<string, Linha>>()
   let relogio = Date.parse('2026-08-20T12:00:00.000Z')
@@ -73,7 +87,10 @@ export async function instalarServidor(
     criada_em: CRIACAO,
     atualizado_em: CRIACAO,
   })
-  tabela('usuario').set(ID_DE_AUTH, {
+  let respostaDoConvite: 'aceitar' | string = 'aceitar'
+
+  const semearUsuario = () =>
+    tabela('usuario').set(ID_DE_AUTH, {
     id: ID_DE_AUTH,
     casa_id: ID_CASA,
     email: 'teste@exemplo.com',
@@ -81,9 +98,12 @@ export async function instalarServidor(
     foto_url: null,
     papel: 'admin',
     criado_em: CRIACAO,
-    atualizado_em: CRIACAO,
+    atualizado_em: proximoInstante(),
     removido_em: null,
   })
+
+  if (opcoes.semUsuario !== true) semearUsuario()
+
   tabela('veiculo').set(ID_VEICULO, {
     id: ID_VEICULO,
     casa_id: ID_CASA,
@@ -162,6 +182,51 @@ export async function instalarServidor(
   })
 
   /**
+   * O `rpc/`, que o handler de tabela acima trataria como uma tabela chamada
+   * `aceitar_convite`. Registrada depois para ganhar precedência.
+   */
+  await contexto.route('**/rest/v1/rpc/**', async (rota) => {
+    if (!comRede) {
+      await rota.abort('internetdisconnected')
+      return
+    }
+
+    requisicoes += 1
+    const nome = new URL(rota.request().url()).pathname.split('/').pop() ?? ''
+
+    if (nome !== 'aceitar_convite') {
+      await rota.fulfill({ status: 404, json: { message: `sem rpc ${nome}` } })
+      return
+    }
+
+    if (respostaDoConvite !== 'aceitar') {
+      // O formato de erro do PostgREST. `P0001` é o que `raise exception` sem
+      // `errcode` produz, e é por isso que o cliente distingue os motivos pelo
+      // texto e não pelo código (ver `dominio/convite.ts`).
+      await rota.fulfill({
+        status: 400,
+        json: {
+          message: respostaDoConvite,
+          code: 'P0001',
+          details: null,
+          hint: null,
+        },
+      })
+      return
+    }
+
+    // O que a função de verdade faz: insere o usuário como membro da casa do
+    // convite. O pull seguinte traz a linha e a sessão vira `pronta`.
+    semearUsuario()
+    tabela('usuario').set(ID_DE_AUTH, {
+      ...(tabela('usuario').get(ID_DE_AUTH) ?? {}),
+      papel: 'membro',
+      atualizado_em: proximoInstante(),
+    })
+    await rota.fulfill({ json: ID_CASA })
+  })
+
+  /**
    * O `/auth`, que precisa responder de verdade.
    *
    * A primeira versão desta rota devolvia 400 para tudo, e isso derrubou o teste
@@ -186,6 +251,9 @@ export async function instalarServidor(
     },
     ligarRede: () => {
       comRede = true
+    },
+    responderConvite: (resposta) => {
+      respostaDoConvite = resposta
     },
   }
 }
