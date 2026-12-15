@@ -20,6 +20,7 @@ import {
   convitePendente,
   esquecerConvitePendente,
 } from '@/app/convite-recebido'
+import { erroDeLoginPendente, esquecerErroDeLogin } from '@/app/erro-de-login'
 import { AvisoDeVersaoNova, BannerDeConexao } from '@/app/estado-da-conexao'
 import { ProvedorDeSessao } from '@/app/sessao'
 import { TabBar, type Aba } from '@/app/navegacao'
@@ -35,6 +36,7 @@ import {
   mesDeHoje,
   motivoDaRecusa,
   textoDaRecusa,
+  textoDoErroDeLogin,
   tokenDoTexto,
   veiculoEstaAtivo,
   type Mes,
@@ -102,7 +104,30 @@ function Aviso({ texto }: { texto: string }) {
 
 /** 6.2: tela única, nome do app e um botão. */
 function Login() {
-  const [erro, setErro] = useState<string | null>(null)
+  // O erro da volta do Supabase, quando houver, abre a tela já exibido.
+  const [erro, setErro] = useState<{ texto: string; codigo: string | null } | null>(
+    () => {
+      const doRetorno = erroDeLoginPendente()
+      return doRetorno === null
+        ? null
+        : { texto: textoDoErroDeLogin(doRetorno.motivo), codigo: doRetorno.codigo }
+    },
+  )
+  useEffect(() => esquecerErroDeLogin(), [])
+
+  // Entre o toque e a saída para o Google o botão fica desligado: dois toques
+  // abririam duas tentativas, e só a última vale para o Supabase.
+  const [abrindo, setAbrindo] = useState(false)
+  useEffect(() => {
+    // Voltar do Google pelo botão voltar restaura esta página do bfcache com o
+    // estado de antes da saída, ou seja, com o botão desligado para sempre.
+    const aoMostrar = (evento: PageTransitionEvent) => {
+      if (evento.persisted) setAbrindo(false)
+    }
+    window.addEventListener('pageshow', aoMostrar)
+    return () => window.removeEventListener('pageshow', aoMostrar)
+  }, [])
+
   // Quem chegou por link de convite precisa saber que o login é um passo do
   // aceite, e não um cadastro que talvez não leve a nada (5.10).
   const convidado = convitePendente() !== null
@@ -121,15 +146,28 @@ function Login() {
         <Button
           size="lg"
           className="h-11"
+          disabled={abrindo}
           onClick={() => {
-            void entrarComGoogle().catch((falha: unknown) =>
-              setErro(mensagemDoErro(falha, 'Não deu para entrar.')),
-            )
+            setAbrindo(true)
+            setErro(null)
+            // Sucesso aqui é o navegador saindo da página, então só a falha
+            // devolve o botão.
+            void entrarComGoogle().catch((falha: unknown) => {
+              setAbrindo(false)
+              setErro({ texto: mensagemDoErro(falha, 'Não deu para entrar.'), codigo: null })
+            })
           }}
         >
-          Entrar com Google
+          {abrindo ? 'Abrindo o Google' : 'Entrar com Google'}
         </Button>
-        {erro !== null && <p className="text-sm text-destructive">{erro}</p>}
+        {erro !== null && (
+          <div className="flex flex-col gap-1">
+            <p className="text-sm text-destructive">{erro.texto}</p>
+            {erro.codigo !== null && (
+              <p className="text-xs text-muted-foreground">Código: {erro.codigo}</p>
+            )}
+          </div>
+        )}
       </div>
     </Moldura>
   )
